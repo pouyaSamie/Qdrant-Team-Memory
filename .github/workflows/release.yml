@@ -1,4 +1,4 @@
-name: Publish plugin archives
+name: Publish plugin releases
 
 on:
   push:
@@ -58,3 +58,23 @@ jobs:
 
           [Installation instructions](https://github.com/pouyaSamie/Qdrant-Team-Memory/blob/main/dist/README.md)
           EOF_NOTES
+
+  publish_npm:
+    name: Publish DeepSeek Harness to npm
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+      - name: Publish package using npm Trusted Publishing
+        working-directory: packages/dshqdrant-teamMemory
+        run: npm publish --access public

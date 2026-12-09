@@ -52,3 +52,7 @@ node scripts/sync-and-pack.mjs --archives
 ```
 
 The canonical implementation lives in `packages/shared-core/`. The packaging script copies it into each plugin and writes the archives to `dist/`. Archive builds use `tar` and `zip`. The shared-core suite exercises live Qdrant when a local instance is reachable.
+
+## Publish a release
+
+Set the new version in the three plugin manifests and push a matching `vX.Y.Z` tag. The release workflow runs the tests, builds the GitHub release archives, and publishes the DeepSeek Harness package to npm using [Trusted Publishing](https://docs.npmjs.com/trusted-publishers/).
