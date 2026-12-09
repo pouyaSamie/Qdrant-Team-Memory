@@ -1,0 +1,44 @@
+{
+  "name": "dshqdrant-teammemory",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "description": "dshqdrant-teamMemory — Self-contained Qdrant-backed persistent team memory, AST symbol search, read guard, and configuration dashboard for DeepSeek Harness.",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "core",
+    "locale",
+    "README.md"
+  ],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "qdrant",
+    "team-memory",
+    "memory",
+    "ast"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "license": "MIT",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    }
+  }
+}

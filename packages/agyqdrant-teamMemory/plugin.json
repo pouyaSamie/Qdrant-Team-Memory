@@ -1,0 +1,11 @@
+{
+  "name": "agyqdrant-teammemory",
+  "displayName": "agyqdrant-teamMemory",
+  "description": "Self-contained Qdrant-backed persistent team memory, AST symbol search, read guard, and token-saving lifecycle hooks for Antigravity.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the agyqdrant-teamMemory config page and check Qdrant status",
+    "Load repo context and active memories for this workspace",
+    "Save a structured handoff memory before ending this session"
+  ]
+}

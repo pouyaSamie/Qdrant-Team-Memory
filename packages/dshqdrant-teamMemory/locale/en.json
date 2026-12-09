@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "dshqdrant-teamMemory",
+    "description": "Self-contained Qdrant-backed persistent team memory, AST symbol search, read guard, and configuration page."
+  }
+}

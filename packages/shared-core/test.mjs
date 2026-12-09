@@ -1,0 +1,756 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { buildFileSkeleton, chunkFile, extractSymbolSlice } from "./chunker.js";
+import {
+  addPolicyRule,
+  isPathAllowed,
+  loadConfig,
+  readPolicyState,
+  removePolicyRule,
+  saveConfig,
+} from "./config.js";
+import { builtinEmbed } from "./embedder.js";
+import { createApiHandler } from "./http-api.js";
+import { deleteCollection, qdrantHealth, scrollPoints } from "./qdrant.js";
+import {
+  deleteMemory,
+  getRepoContext,
+  indexRepo,
+  listRepos,
+  purgeRepo,
+  saveMemory,
+  searchCode,
+  searchMemory,
+} from "./store.js";
+import { clearTelemetry, readTelemetry, recordEvent } from "./telemetry.js";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(HERE, "../..");
+const AGY_DIR = path.join(REPO_ROOT, "packages/agyqdrant-teamMemory");
+const CODEX_DIR = path.join(REPO_ROOT, "packages/codexqdrant-teamMemory");
+
+function withTempEnv() {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tm-pkg-test-"));
+  const cfgDir = path.join(tmp, "config");
+  const cacheDir = path.join(tmp, "cache");
+  process.env.QDRANT_TEAM_MEMORY_CONFIG_DIR = cfgDir;
+  process.env.QDRANT_TEAM_MEMORY_CACHE_DIR = cacheDir;
+  delete process.env.TEAM_MEMORY_ALLOW_FILE;
+  return {
+    tmp,
+    cfgDir,
+    cacheDir,
+    cleanup() {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      delete process.env.QDRANT_TEAM_MEMORY_CONFIG_DIR;
+      delete process.env.QDRANT_TEAM_MEMORY_CACHE_DIR;
+    },
+  };
+}
+
+test("config load/save and allowlist inheritance/exclusions", () => {
+  const env = withTempEnv();
+  try {
+    const ws = path.join(env.tmp, "workspace");
+    const app = path.join(ws, "my-app");
+    const hermes = path.join(ws, "Hermes");
+    const ai = path.join(ws, "AI");
+    const tm = path.join(ai, "team-memory");
+    const optOut = path.join(ws, "secret");
+    for (const d of [app, hermes, tm, optOut]) fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(optOut, ".team-memory-ignore"), "");
+
+    const saved = saveConfig({
+      qdrantUrl: "http://10.0.0.5:6333/",
+      embedProvider: "builtin",
+      hooks: { readGuard: false },
+    });
+    assert.equal(saved.qdrantUrl, "http://10.0.0.5:6333");
+    assert.equal(saved.embedProvider, "builtin");
+    assert.equal(saved.hooks.readGuard, false);
+    assert.equal(saved.hooks.sessionBrief, true);
+    assert.equal(loadConfig().qdrantUrl, "http://10.0.0.5:6333");
+
+    addPolicyRule(ws, false);
+    addPolicyRule(hermes, true);
+    addPolicyRule(ai, true);
+    addPolicyRule(tm, false);
+
+    assert.equal(readPolicyState().rules.length, 4);
+    assert.equal(isPathAllowed(path.join(app, "src/index.ts")).allowed, true);
+    assert.equal(isPathAllowed(hermes).allowed, false);
+    assert.equal(isPathAllowed(path.join(ai, "models")).allowed, false);
+    assert.equal(isPathAllowed(tm).allowed, true);
+    assert.equal(isPathAllowed(path.join(optOut, "file.js")).allowed, false);
+
+    removePolicyRule(`!${fs.realpathSync(hermes)}`);
+    assert.equal(isPathAllowed(hermes).allowed, true);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("chunker extracts TS, Python, and Go symbols cleanly", () => {
+  const py = `class OrderService:\n    def submit_order(self, oid):\n        return oid\n`;
+  const pyChunks = chunkFile("service.py", py);
+  assert.ok(pyChunks.some((c) => c.symbolName === "OrderService.submit_order"));
+
+  const ts = `export interface Item { id: string }\nexport function createItem(id: string) {\n  return { id };\n}\n`;
+  const skel = buildFileSkeleton("item.ts", ts);
+  assert.ok(skel.includes("createItem"));
+  const slice = extractSymbolSlice("item.ts", ts, "createItem");
+  assert.equal(slice.found, true);
+  assert.ok(slice.content.includes("export function createItem"));
+
+  const go = `package main\ntype Server struct {\n  Port int\n}\nfunc (s *Server) Start() error {\n  return nil\n}\n`;
+  const goChunks = chunkFile("main.go", go);
+  assert.ok(goChunks.some((c) => c.symbolName === "Server.Start"));
+});
+
+test("builtinEmbed produces deterministic unit vectors", () => {
+  const a = builtinEmbed("submit_order OrderService", 1024);
+  const b = builtinEmbed("submit_order OrderService", 1024);
+  assert.equal(a.length, 1024);
+  assert.deepEqual(a, b);
+  const sq = a.reduce((acc, x) => acc + x * x, 0);
+  assert.ok(Math.abs(sq - 1.0) < 1e-6);
+});
+
+test("live Qdrant end-to-end index, search, memory, and purge on temporary collections", async () => {
+  const qCheck = await qdrantHealth(loadConfig());
+  if (!qCheck.ok) {
+    return;
+  }
+  const env = withTempEnv();
+  const suffix = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+  const codeCol = `test_pkg_code_${suffix}`;
+  const memCol = `test_pkg_mem_${suffix}`;
+  const cfg = saveConfig({
+    qdrantUrl: "http://127.0.0.1:6333",
+    codeCollection: codeCol,
+    memoryCollection: memCol,
+    embedProvider: "builtin",
+    embedDim: 128,
+  });
+
+  try {
+    const repo = path.join(env.tmp, "demo_repo");
+    fs.mkdirSync(repo, { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, "orders.ts"),
+      "export function submitOrder(orderId: string) {\n  return `ok:${orderId}`;\n}\n"
+    );
+    addPolicyRule(env.tmp, false);
+
+    const idx1 = await indexRepo(repo, cfg);
+    assert.equal(idx1.files_indexed, 1);
+    assert.ok(idx1.chunks_upserted >= 1);
+
+    // Second run skips unchanged file
+    const idx2 = await indexRepo(repo, cfg);
+    assert.equal(idx2.files_indexed, 0);
+
+    const hits = await searchCode(repo, "submitOrder", 3, cfg);
+    assert.ok(hits.results.some((r) => r.symbol_name === "submitOrder"));
+
+    const saved = await saveMemory(
+      { repoPath: repo, content: "Always require idempotency keys on orders", kind: "decision" },
+      cfg
+    );
+    assert.equal(saved.kind, "decision");
+
+    const mHits = await searchMemory({ repoPath: repo, query: "idempotency key", topK: 3 }, cfg);
+    assert.ok(mHits.results.some((m) => m.id === saved.id));
+
+    const ctx = await getRepoContext(repo, cfg);
+    assert.ok(ctx.repo_map.includes("submitOrder"));
+    assert.equal(ctx.memories.length, 1);
+
+    const repos = await listRepos(cfg);
+    assert.equal(repos.length, 1);
+    assert.equal(repos[0].team_memories, 1);
+
+    fs.writeFileSync(
+      path.join(repo, "orders.ts"),
+      "export function replaceOrder() { return 'updated'; }\n"
+    );
+    const failed = await indexRepo(repo, { ...cfg, embedDim: 64 });
+    assert.equal(failed.unavailable, true);
+    const beforeRetry = await scrollPoints(cfg, codeCol);
+    assert.deepEqual(beforeRetry.points.map((point) => point.payload.symbol_name), ["submitOrder"]);
+
+    const recovered = await indexRepo(repo, cfg);
+    assert.equal(recovered.chunks_upserted, 1);
+    const afterRetry = await scrollPoints(cfg, codeCol);
+    assert.deepEqual(afterRetry.points.map((point) => point.payload.symbol_name), ["replaceOrder"]);
+
+    const del = await deleteMemory(saved.id.slice(0, 8), cfg);
+    assert.equal(del.status, "deleted");
+
+    await purgeRepo({ repoId: idx1.repo_id }, cfg);
+  } finally {
+    await deleteCollection(cfg, codeCol).catch(() => {});
+    await deleteCollection(cfg, memCol).catch(() => {});
+    env.cleanup();
+  }
+});
+
+test("agyqdrant-teamMemory stdio MCP server handles initialize, tools/list, get_symbol, configure", async () => {
+  const env = withTempEnv();
+  const repo = path.join(env.tmp, "mcp_repo");
+  fs.mkdirSync(repo, { recursive: true });
+  addPolicyRule(repo, false);
+  fs.writeFileSync(path.join(repo, "app.py"), "def hello():\n    return 'world'\n");
+
+  const proc = spawn(process.execPath, [path.join(AGY_DIR, "bin/mcp-server.mjs")], {
+    env: { ...process.env, AGY_TM_NO_UI_SERVER: "1" },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+
+  const responses = [];
+  let lineBuf = "";
+  proc.stdout.on("data", (chunk) => {
+    lineBuf += chunk.toString("utf8");
+    const lines = lineBuf.split("\n");
+    lineBuf = lines.pop() || "";
+    for (const ln of lines) {
+      if (ln.trim()) responses.push(JSON.parse(ln));
+    }
+  });
+
+  async function waitForId(id) {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const found = responses.find((r) => r.id === id);
+      if (found) return found;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error(`Timeout waiting for MCP response id=${id}`);
+  }
+
+  try {
+    proc.stdin.write(
+      JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) + "\n"
+    );
+    const init = await waitForId(1);
+    assert.equal(init.result.serverInfo.name, "agyqdrant-teammemory");
+
+    proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }) + "\n");
+    const list = await waitForId(2);
+    const names = list.result.tools.map((t) => t.name);
+    assert.ok(names.includes("get_symbol"));
+    assert.ok(names.includes("configure_team_memory"));
+
+    proc.stdin.write(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "get_symbol", arguments: { repo_path: repo, file_path: "app.py" } },
+      }) + "\n"
+    );
+    const sym = await waitForId(3);
+    assert.equal(sym.result.isError, false);
+    assert.ok(sym.result.structuredContent.content.includes("hello"));
+
+    proc.stdin.write(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: {
+          name: "configure_team_memory",
+          arguments: { qdrant_url: "http://127.0.0.1:6339" },
+        },
+      }) + "\n"
+    );
+    const cfgRes = await waitForId(4);
+    assert.equal(cfgRes.result.structuredContent.config.qdrantUrl, "http://127.0.0.1:6339");
+  } finally {
+    proc.stdin.end();
+    proc.kill();
+    env.cleanup();
+  }
+});
+
+test("Antigravity read_guard, session_start, and run_command hooks behave cleanly", () => {
+  const env = withTempEnv();
+  try {
+    const ws = path.join(env.tmp, "ws");
+    fs.mkdirSync(ws, { recursive: true });
+    addPolicyRule(ws, false);
+
+    const bigFile = path.join(ws, "big.py");
+    const bigLines = ["def big_fn():", "    pass"];
+    for (let i = 0; i < 420; i++) bigLines.push(`x_${i} = ${i}`);
+    fs.writeFileSync(bigFile, bigLines.join("\n"));
+
+    const smallFile = path.join(ws, "small.py");
+    fs.writeFileSync(smallFile, "def ok():\n    return 1\n");
+
+    const runHook = (scriptRel, payload) => {
+      const out = execFileSync(process.execPath, [path.join(AGY_DIR, scriptRel)], {
+        input: JSON.stringify(payload),
+        encoding: "utf8",
+        env: { ...process.env },
+      });
+      return JSON.parse(out);
+    };
+
+    // 1. Large unbounded read blocked first time with skeleton, allowed on retry
+    const rgScript = "scripts/pre_read_guard.mjs";
+    const convId = `test_${Date.now()}`;
+    const d1 = runHook(rgScript, {
+      conversationId: convId,
+      stepIdx: 1,
+      workspacePaths: [ws],
+      toolCall: { args: { Path: bigFile } },
+    });
+    assert.equal(d1.decision, "deny");
+    assert.ok(d1.reason.includes("## Symbols"));
+
+    const d2 = runHook(rgScript, {
+      conversationId: convId,
+      stepIdx: 2,
+      workspacePaths: [ws],
+      toolCall: { args: { Path: bigFile } },
+    });
+    assert.equal(d2.decision, "allow");
+
+    // 2. Duplicate small read blocked within 12 steps
+    const s1 = runHook(rgScript, {
+      conversationId: convId,
+      stepIdx: 3,
+      workspacePaths: [ws],
+      toolCall: { args: { Path: smallFile } },
+    });
+    assert.equal(s1.decision, "allow");
+    const s2 = runHook(rgScript, {
+      conversationId: convId,
+      stepIdx: 5,
+      workspacePaths: [ws],
+      toolCall: { args: { Path: smallFile } },
+    });
+    assert.equal(s2.decision, "deny");
+
+    // 3. SessionStart fails open even if Qdrant is down
+    saveConfig({ qdrantUrl: "http://127.0.0.1:19999", hooks: { postEditIndex: false } });
+    const ss = runHook("scripts/session_start.mjs", { workspacePaths: [ws] });
+    assert.ok(ss.injectSteps?.[0]?.systemMessage?.systemMessage?.includes("[team-memory]"));
+
+    // 4. run_command skips mutating git commit
+    const rc = runHook("scripts/pre_run_command.mjs", {
+      toolCall: { args: { CommandLine: "git commit -m test" } },
+    });
+    assert.equal(rc.decision, "allow");
+    assert.equal(rc.overwrite, undefined);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("HTTP Config API serves overview, config CRUD, and allowlist rules", async () => {
+  const env = withTempEnv();
+  const handler = createApiHandler({
+    apiPrefix: "/api",
+    uiTitle: "TestUI",
+    serveHtmlAtRoot: true,
+  });
+  const server = http.createServer((req, res) => void handler(req, res));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  const base = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const html = await (await fetch(`${base}/`)).text();
+    assert.ok(html.includes("TestUI"));
+
+    const putCfg = await fetch(`${base}/api/config`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ qdrantUrl: "http://192.168.1.50:6333", embedProvider: "builtin" }),
+    });
+    assert.equal(putCfg.status, 200);
+    assert.equal((await putCfg.json()).config.qdrantUrl, "http://192.168.1.50:6333");
+
+    const ws = path.join(env.tmp, "proj");
+    fs.mkdirSync(ws, { recursive: true });
+    const addR = await fetch(`${base}/api/policy/rule`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: ws, exclude: false }),
+    });
+    assert.equal(addR.status, 200);
+    assert.equal((await addR.json()).rules.length, 1);
+
+    const chk = await fetch(`${base}/api/policy/check`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: path.join(ws, "sub/a.js") }),
+    });
+    assert.equal((await chk.json()).allowed, true);
+  } finally {
+    server.close();
+    env.cleanup();
+  }
+});
+
+test("codexqdrant-teamMemory stdio MCP server handles initialize, tools/list, get_symbol, configure", async () => {
+  const env = withTempEnv();
+  const repo = path.join(env.tmp, "codex_mcp_repo");
+  fs.mkdirSync(repo, { recursive: true });
+  addPolicyRule(repo, false);
+  fs.writeFileSync(path.join(repo, "app.py"), "def greet():\n    return 'hi'\n");
+
+  const proc = spawn(process.execPath, [path.join(CODEX_DIR, "bin/mcp-server.mjs")], {
+    env: { ...process.env, CODEX_TM_NO_UI_SERVER: "1" },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+
+  const responses = [];
+  let lineBuf = "";
+  proc.stdout.on("data", (chunk) => {
+    lineBuf += chunk.toString("utf8");
+    const lines = lineBuf.split("\n");
+    lineBuf = lines.pop() || "";
+    for (const ln of lines) {
+      if (ln.trim()) responses.push(JSON.parse(ln));
+    }
+  });
+
+  async function waitForId(id) {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const found = responses.find((r) => r.id === id);
+      if (found) return found;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error(`Timeout waiting for Codex MCP response id=${id}`);
+  }
+
+  try {
+    proc.stdin.write(
+      JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) + "\n"
+    );
+    const init = await waitForId(1);
+    assert.equal(init.result.serverInfo.name, "codexqdrant-teammemory");
+
+    proc.stdin.write(
+      JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }) + "\n"
+    );
+    const list = await waitForId(2);
+    const names = list.result.tools.map((t) => t.name);
+    assert.ok(names.includes("get_symbol"));
+    assert.ok(names.includes("configure_team_memory"));
+
+    proc.stdin.write(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "get_symbol", arguments: { repo_path: repo, file_path: "app.py" } },
+      }) + "\n"
+    );
+    const sym = await waitForId(3);
+    assert.equal(sym.result.isError, false);
+    assert.ok(sym.result.structuredContent.content.includes("greet"));
+
+    proc.stdin.write(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: {
+          name: "configure_team_memory",
+          arguments: { qdrant_url: "http://127.0.0.1:6344" },
+        },
+      }) + "\n"
+    );
+    const cfgRes = await waitForId(4);
+    assert.equal(cfgRes.result.structuredContent.config.qdrantUrl, "http://127.0.0.1:6344");
+  } finally {
+    proc.stdin.end();
+    proc.kill();
+    env.cleanup();
+  }
+});
+
+test("codexqdrant-teamMemory hooks emit valid Codex hookSpecificOutput JSON", () => {
+  const env = withTempEnv();
+  try {
+    const ws = path.join(env.tmp, "codex_ws");
+    fs.mkdirSync(ws, { recursive: true });
+    addPolicyRule(ws, false);
+
+    const bigFile = path.join(ws, "big.py");
+    const bigLines = ["def big_fn():", "    pass"];
+    for (let i = 0; i < 420; i++) bigLines.push(`x_${i} = ${i}`);
+    fs.writeFileSync(bigFile, bigLines.join("\n"));
+
+    const smallFile = path.join(ws, "small.py");
+    fs.writeFileSync(smallFile, "def ok():\n    return 1\n");
+
+    const runHook = (scriptRel, payload) => {
+      const out = execFileSync(process.execPath, [path.join(CODEX_DIR, scriptRel)], {
+        input: JSON.stringify(payload),
+        encoding: "utf8",
+        env: { ...process.env },
+      });
+      return JSON.parse(out);
+    };
+
+    saveConfig({ qdrantUrl: "http://127.0.0.1:19999", hooks: { postEditIndex: false } });
+
+    const ss = runHook("scripts/session_start.mjs", { cwd: ws, session_id: "s1" });
+    assert.equal(ss.continue, true);
+    assert.equal(ss.hookSpecificOutput.hookEventName, "SessionStart");
+    assert.ok(ss.hookSpecificOutput.additionalContext.includes("[team-memory]"));
+
+    const up = runHook("scripts/user_prompt_submit.mjs", {
+      cwd: ws,
+      session_id: "s1",
+      prompt: "ok",
+    });
+    assert.equal(up.continue, true);
+
+    const sessId = `codex_test_${Date.now()}`;
+    const d1 = runHook("scripts/pre_tool_use.mjs", {
+      session_id: sessId,
+      cwd: ws,
+      tool_name: "Read",
+      tool_input: { file_path: bigFile },
+    });
+    assert.equal(d1.continue, true);
+    assert.equal(d1.hookSpecificOutput.hookEventName, "PreToolUse");
+    assert.equal(d1.hookSpecificOutput.permissionDecision, "deny");
+    assert.ok(d1.hookSpecificOutput.permissionDecisionReason.includes("## Symbols"));
+
+    const d2 = runHook("scripts/pre_tool_use.mjs", {
+      session_id: sessId,
+      cwd: ws,
+      tool_name: "Read",
+      tool_input: { file_path: bigFile },
+    });
+    assert.equal(d2.continue, true);
+    assert.equal(d2.hookSpecificOutput, undefined);
+
+    const sh = runHook("scripts/pre_tool_use.mjs", {
+      session_id: sessId,
+      cwd: ws,
+      tool_name: "Bash",
+      tool_input: { command: "git commit -m test" },
+    });
+    assert.equal(sh.continue, true);
+    assert.equal(sh.hookSpecificOutput, undefined);
+
+    const post = runHook("scripts/post_tool_use.mjs", {
+      cwd: ws,
+      tool_name: "Write",
+      tool_input: { file_path: smallFile },
+    });
+    assert.equal(post.continue, true);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("codexqdrant-teamMemory install.sh and uninstall.sh preserve existing CODEX_HOME state", () => {
+  const env = withTempEnv();
+  const codexHome = path.join(env.tmp, "codex_home");
+  fs.mkdirSync(codexHome, { recursive: true });
+  fs.writeFileSync(path.join(codexHome, "config.toml"), 'model = "gpt-5"\n');
+  fs.writeFileSync(
+    path.join(codexHome, "hooks.json"),
+    JSON.stringify({
+      hooks: {
+        PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "existing-hook" }] }],
+      },
+    })
+  );
+  fs.writeFileSync(path.join(codexHome, "AGENTS.md"), "# User Existing Rules\n");
+
+  try {
+    const installOut = execFileSync("bash", [path.join(CODEX_DIR, "install.sh")], {
+      env: { ...process.env, CODEX_HOME: codexHome },
+      encoding: "utf8",
+    });
+
+    const installedPlugin = path.join(codexHome, "plugins/codexqdrant-teamMemory");
+    assert.ok(fs.existsSync(installedPlugin));
+    assert.ok(fs.existsSync(path.join(codexHome, "config.toml.bak-codexqdrant")));
+
+    const toml = fs.readFileSync(path.join(codexHome, "config.toml"), "utf8");
+    assert.ok(toml.includes('model = "gpt-5"'));
+
+    if (installOut.includes("natively via Codex Marketplace")) {
+      assert.ok(toml.includes("[marketplaces.local-qdrant-plugins]"));
+      assert.ok(toml.includes('codexqdrant-teammemory@local-qdrant-plugins'));
+      assert.ok(fs.existsSync(path.join(codexHome, "plugins/cache/local-qdrant-plugins/codexqdrant-teammemory")));
+    } else {
+      assert.ok(toml.includes("[mcp_servers.codexqdrant_teammemory]"));
+      assert.ok(fs.existsSync(path.join(codexHome, "skills/qdrant-team-memory-handoff/SKILL.md")));
+      assert.ok(fs.existsSync(path.join(codexHome, "skills/qdrant-team-memory-configure/SKILL.md")));
+    }
+
+    const hooks = JSON.parse(fs.readFileSync(path.join(codexHome, "hooks.json"), "utf8"));
+    assert.equal(hooks.hooks.PreToolUse.length, 2);
+    assert.equal(hooks.hooks.PreToolUse[0].hooks[0].command, "existing-hook");
+    assert.ok(hooks.hooks.SessionStart[0].hooks[0].command.includes("codexqdrant-teamMemory"));
+
+    const agents = fs.readFileSync(path.join(codexHome, "AGENTS.md"), "utf8");
+    assert.ok(agents.includes("# User Existing Rules"));
+    assert.ok(agents.includes("codexqdrant_teammemory"));
+
+    // Uninstall cleanly restores pre-existing config
+    execFileSync("bash", [path.join(installedPlugin, "uninstall.sh")], {
+      env: { ...process.env, CODEX_HOME: codexHome },
+      encoding: "utf8",
+    });
+
+    assert.ok(!fs.existsSync(installedPlugin));
+    assert.ok(!fs.existsSync(path.join(codexHome, "marketplaces/local-qdrant-plugins")));
+    const tomlAfter = fs.readFileSync(path.join(codexHome, "config.toml"), "utf8");
+    assert.ok(!tomlAfter.includes("codexqdrant_teammemory"));
+    assert.ok(!tomlAfter.includes("codexqdrant-teammemory"));
+    assert.ok(tomlAfter.includes('model = "gpt-5"'));
+    const hooksAfter = JSON.parse(fs.readFileSync(path.join(codexHome, "hooks.json"), "utf8"));
+    assert.equal(hooksAfter.hooks.PreToolUse.length, 1);
+    assert.equal(hooksAfter.hooks.SessionStart, undefined);
+    const agentsAfter = fs.readFileSync(path.join(codexHome, "AGENTS.md"), "utf8");
+    assert.equal(agentsAfter.trim(), "# User Existing Rules");
+
+    // Also verify fallback mode explicitly (CODEX_SKIP_PLUGIN_CLI=1)
+    execFileSync("bash", [path.join(CODEX_DIR, "install.sh")], {
+      env: { ...process.env, CODEX_HOME: codexHome, CODEX_SKIP_PLUGIN_CLI: "1" },
+      encoding: "utf8",
+    });
+    const fallbackToml = fs.readFileSync(path.join(codexHome, "config.toml"), "utf8");
+    assert.ok(fallbackToml.includes("[mcp_servers.codexqdrant_teammemory]"));
+    assert.ok(fs.existsSync(path.join(codexHome, "skills/qdrant-team-memory-handoff/SKILL.md")));
+    execFileSync("bash", [path.join(installedPlugin, "uninstall.sh")], {
+      env: { ...process.env, CODEX_HOME: codexHome, CODEX_SKIP_PLUGIN_CLI: "1" },
+      encoding: "utf8",
+    });
+    assert.ok(!fs.readFileSync(path.join(codexHome, "config.toml"), "utf8").includes("codexqdrant_teammemory"));
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("telemetry engine aggregates sessions, savings, timeline, and HTTP /api/telemetry routes", async () => {
+  const env = withTempEnv();
+  const handler = createApiHandler({
+    apiPrefix: "/api",
+    uiTitle: "TelemetryUI",
+    serveHtmlAtRoot: true,
+  });
+  const server = http.createServer((req, res) => void handler(req, res));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  const base = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    recordEvent({
+      platform: "dsh",
+      sessionId: "sess-1",
+      repoId: "local/app-1",
+      event: "read_guard_large",
+      tokensSavedEst: 1200,
+      latencyMs: 2,
+      detail: "app.ts (600 lines -> skeleton)",
+    });
+    recordEvent({
+      platform: "dsh",
+      sessionId: "sess-1",
+      repoId: "local/app-1",
+      event: "search_code",
+      tokensSavedEst: 500,
+      latencyMs: 24,
+      detail: "3 hits",
+    });
+    recordEvent({
+      platform: "antigravity",
+      sessionId: "sess-3",
+      repoId: "local/app-1",
+      event: "search_memory",
+      tokensSavedEst: 300,
+      latencyMs: 12,
+      detail: "2 memories",
+    });
+    recordEvent({
+      platform: "codex",
+      sessionId: "sess-2",
+      repoId: "local/app-2",
+      event: "rtk_rewrite",
+      tokensSavedEst: 350,
+      latencyMs: 5,
+      detail: "git status -> rtk git status",
+    });
+
+    const html = await (await fetch(`${base}/`)).text();
+    assert.ok(html.includes("Live Session"));
+    assert.ok(html.includes("renderDonutSvg"));
+    assert.ok(html.includes("renderTimelineSvg"));
+    assert.ok(html.includes("renderStackedBar"));
+    assert.ok(html.includes("Token Savings Spotlight"));
+
+    const telAll = await (await fetch(`${base}/api/telemetry`)).json();
+    assert.equal(telAll.sessions.length, 3);
+    assert.equal(telAll.summary.tokensSavedEst, 2350);
+    assert.equal(telAll.lifetime.tokensSavedEst, 2350);
+    assert.equal(telAll.lifetime.sessionCount, 3);
+    assert.equal(telAll.lifetime.byPlatform.dsh, 1700);
+    assert.equal(telAll.lifetime.byPlatform.antigravity, 300);
+    assert.equal(telAll.lifetime.byPlatform.codex, 350);
+    assert.equal(
+      telAll.savingsBreakdown.reduce((a, b) => a + b.tokens, 0),
+      telAll.summary.tokensSavedEst
+    );
+    assert.ok(telAll.summary.equivFullReadsAvoided >= 1);
+    assert.ok(telAll.summary.estCostSavedUsd.standard > 0);
+    assert.equal(telAll.timeline.length, 12);
+    assert.ok(telAll.savingsBreakdown.some((b) => b.key === "guard_large" && b.tokens === 1200));
+    assert.ok(telAll.savingsBreakdown.some((b) => b.key === "symbol_slice" && b.tokens === 500));
+    assert.ok(telAll.savingsBreakdown.some((b) => b.key === "hints" && b.tokens === 300));
+
+    const telSess1 = await (await fetch(`${base}/api/telemetry?session_id=dsh:sess-1`)).json();
+    assert.equal(telSess1.summary.tokensSavedEst, 1700);
+    assert.equal(telSess1.lifetime.tokensSavedEst, 2350);
+    assert.equal(telSess1.currentSession?.tokensSavedEst, 1700);
+    assert.equal(telSess1.recentEvents.length, 2);
+
+    // Triggering Antigravity read guard writes telemetry too
+    const ws = path.join(env.tmp, "tel_ws");
+    fs.mkdirSync(ws, { recursive: true });
+    addPolicyRule(ws, false);
+    const big = path.join(ws, "big.py");
+    fs.writeFileSync(big, Array.from({ length: 420 }, (_, i) => `v_${i} = ${i}`).join("\n"));
+    execFileSync(process.execPath, [path.join(AGY_DIR, "scripts/pre_read_guard.mjs")], {
+      input: JSON.stringify({
+        conversationId: "agy-tel-1",
+        stepIdx: 1,
+        workspacePaths: [ws],
+        toolCall: { args: { Path: big } },
+      }),
+      encoding: "utf8",
+    });
+    const afterHook = readTelemetry({ sessionId: "agy-tel-1" });
+    assert.equal(afterHook.summary.readBlocksLarge, 1);
+    assert.ok(afterHook.summary.tokensSavedEst >= 250);
+
+    const clr = await (await fetch(`${base}/api/telemetry/clear`, { method: "POST" })).json();
+    assert.equal(clr.ok, true);
+    assert.equal(readTelemetry().summary.totalEvents, 0);
+    clearTelemetry();
+  } finally {
+    server.close();
+    env.cleanup();
+  }
+});

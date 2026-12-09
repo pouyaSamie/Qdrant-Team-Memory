@@ -1,0 +1,52 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/session_start.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/user_prompt_submit.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|shell|exec_command|Read|read_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/pre_tool_use.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "apply_patch|Write|Edit|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/post_tool_use.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

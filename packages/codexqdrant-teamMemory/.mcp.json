@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "codexqdrant_teammemory": {
+      "command": "./bin/mcp-server.sh",
+      "args": [],
+      "cwd": ".",
+      "startup_timeout_sec": 15
+    }
+  }
+}

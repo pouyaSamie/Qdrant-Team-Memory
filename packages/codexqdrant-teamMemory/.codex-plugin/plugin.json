@@ -1,0 +1,39 @@
+{
+  "name": "codexqdrant-teammemory",
+  "version": "0.1.0",
+  "description": "Self-contained Qdrant-backed persistent team memory, AST symbol search, token-saving hooks, and live telemetry/config Web UI for Codex.",
+  "author": {
+    "name": "Qdrant Team Memory"
+  },
+  "license": "MIT",
+  "keywords": [
+    "qdrant",
+    "team-memory",
+    "memory",
+    "ast",
+    "code-search",
+    "tokens"
+  ],
+  "mcpServers": "./.mcp.json",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "codexqdrant-teamMemory",
+    "shortDescription": "Qdrant persistent team memory, AST search & token savings",
+    "longDescription": "Zero-server Node.js plugin backed directly by Qdrant for persistent cross-session team memories, AST symbol search/slicing, read/command token-saving hooks, and a local Live Session & Config Web UI on http://127.0.0.1:8769.",
+    "developerName": "Qdrant Team Memory",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "composerIcon": "./assets/logo.svg",
+    "logo": "./assets/logo.svg",
+    "brandColor": "#4F8CFF",
+    "screenshots": [],
+    "defaultPrompt": [
+      "Open the codexqdrant-teamMemory config page and check Qdrant status",
+      "Load repo context and active memories for this workspace",
+      "Save a structured handoff memory before ending this session"
+    ]
+  }
+}

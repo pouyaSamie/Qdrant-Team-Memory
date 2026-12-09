@@ -1,0 +1,593 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { after, before, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const AGY_ROOT = path.join(ROOT, "packages", "agyqdrant-teamMemory");
+const CODEX_ROOT = path.join(ROOT, "packages", "codexqdrant-teamMemory");
+const DSH_SRC = path.join(ROOT, "packages", "dshqdrant-teamMemory");
+
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "coderag-suite-"));
+const CFG_DIR = path.join(TMP, "cfg");
+const CACHE_DIR = path.join(TMP, "cache");
+process.env.QDRANT_TEAM_MEMORY_CONFIG_DIR = CFG_DIR;
+process.env.QDRANT_TEAM_MEMORY_CACHE_DIR = CACHE_DIR;
+
+const { builtinEmbed } = await import(path.join(AGY_ROOT, "core", "embedder.js"));
+const { chunkFile } = await import(path.join(AGY_ROOT, "core", "chunker.js"));
+const { addPolicyRule, isPathAllowed, loadConfig, saveConfig } = await import(
+  path.join(AGY_ROOT, "core", "config.js")
+);
+const {
+  deleteMemory,
+  getSymbol,
+  indexFile,
+  indexRepo,
+  listMemories,
+  recentMemories,
+  saveMemory,
+} = await import(path.join(AGY_ROOT, "core", "store.js"));
+const { createApiHandler } = await import(path.join(AGY_ROOT, "core", "http-api.js"));
+const { recordEvent, readTelemetry, getTelemetryPath } = await import(
+  path.join(AGY_ROOT, "core", "telemetry.js")
+);
+const { apply: applyDsh } = await import(path.join(DSH_SRC, "index.js"));
+
+// Lightweight in-memory Qdrant REST mock server
+function startMockQdrant() {
+  const collections = new Map();
+  const createdIndexes = [];
+  const callLog = [];
+  let forceNextError = null;
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, "http://127.0.0.1");
+    const method = req.method.toUpperCase();
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const raw = Buffer.concat(chunks).toString("utf8");
+    const body = raw ? JSON.parse(raw) : {};
+    callLog.push({ method, pathname: url.pathname, body });
+
+    const reply = (status, data) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(data));
+    };
+
+    if (
+      forceNextError &&
+      url.pathname !== "/collections" &&
+      (!forceNextError.matches || forceNextError.matches(method, url.pathname))
+    ) {
+      const err = forceNextError;
+      forceNextError = null;
+      return reply(err.status, { status: { error: err.message } });
+    }
+
+    if (url.pathname === "/collections" && method === "GET") {
+      return reply(200, {
+        result: { collections: [...collections.keys()].map((name) => ({ name })) },
+      });
+    }
+
+    const existsMatch = url.pathname.match(/^\/collections\/([^/]+)\/exists$/);
+    if (existsMatch && method === "GET") {
+      const name = decodeURIComponent(existsMatch[1]);
+      return reply(200, { result: { exists: collections.has(name) } });
+    }
+
+    const colMatch = url.pathname.match(/^\/collections\/([^/]+)$/);
+    if (colMatch && method === "PUT") {
+      const name = decodeURIComponent(colMatch[1]);
+      if (!collections.has(name)) {
+        collections.set(name, { dim: body?.vectors?.size || 1024, points: new Map() });
+      }
+      return reply(200, { result: true });
+    }
+
+    const idxMatch = url.pathname.match(/^\/collections\/([^/]+)\/index$/);
+    if (idxMatch && method === "PUT") {
+      createdIndexes.push({ collection: decodeURIComponent(idxMatch[1]), field: body.field_name });
+      return reply(200, { result: { status: "acknowledged" } });
+    }
+
+    const ptsMatch = url.pathname.match(/^\/collections\/([^/]+)\/points$/);
+    if (ptsMatch && method === "PUT") {
+      const col = collections.get(decodeURIComponent(ptsMatch[1]));
+      if (!col) return reply(404, { status: { error: "Not found" } });
+      for (const pt of body.points || []) {
+        if (pt.vector && pt.vector.length !== col.dim) {
+          return reply(400, {
+            status: { error: `Vector dimension error: expected dim: ${col.dim}, got ${pt.vector.length}` },
+          });
+        }
+        col.points.set(String(pt.id), { id: String(pt.id), vector: pt.vector, payload: pt.payload || {} });
+      }
+      return reply(200, { result: { status: "completed" } });
+    }
+
+    if (ptsMatch && method === "POST") {
+      const col = collections.get(decodeURIComponent(ptsMatch[1]));
+      if (!col) return reply(404, { status: { error: "Not found" } });
+      const found = [];
+      for (const id of body.ids || []) {
+        const pt = col.points.get(String(id));
+        if (pt) found.push({ id: pt.id, payload: pt.payload });
+      }
+      return reply(200, { result: found });
+    }
+
+    const delMatch = url.pathname.match(/^\/collections\/([^/]+)\/points\/delete$/);
+    if (delMatch && method === "POST") {
+      const col = collections.get(decodeURIComponent(delMatch[1]));
+      if (!col) return reply(404, { status: { error: "Not found" } });
+      if (Array.isArray(body.points)) {
+        for (const id of body.points) col.points.delete(String(id));
+      } else if (body.filter?.must) {
+        for (const [id, pt] of [...col.points.entries()]) {
+          const matches = body.filter.must.every((cond) => pt.payload?.[cond.key] === cond.match?.value);
+          if (matches) col.points.delete(id);
+        }
+      }
+      return reply(200, { result: { status: "completed" } });
+    }
+
+    const scrollMatch = url.pathname.match(/^\/collections\/([^/]+)\/points\/scroll$/);
+    if (scrollMatch && method === "POST") {
+      const col = collections.get(decodeURIComponent(scrollMatch[1]));
+      if (!col) return reply(404, { status: { error: "Not found" } });
+      let list = [...col.points.values()];
+      if (body.filter?.must) {
+        list = list.filter((pt) =>
+          body.filter.must.every(({ key, match }) =>
+            match.any ? match.any.includes(pt.payload?.[key]) : pt.payload?.[key] === match.value
+          )
+        );
+      }
+      const start = Number(body.offset || 0);
+      const lim = Number(body.limit || 100);
+      const page = list.slice(start, start + lim).map((pt) => ({ id: pt.id, payload: pt.payload }));
+      const nextOffset = start + lim < list.length ? start + lim : null;
+      return reply(200, { result: { points: page, next_page_offset: nextOffset } });
+    }
+
+    return reply(404, { status: { error: `Unhandled ${method} ${url.pathname}` } });
+  });
+
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      resolve({
+        url: `http://127.0.0.1:${port}`,
+        collections,
+        createdIndexes,
+        callLog,
+        setForceNextError(e) {
+          forceNextError = e;
+        },
+        close: () => new Promise((r) => server.close(r)),
+      });
+    });
+  });
+}
+
+let qdrant;
+
+before(async () => {
+  qdrant = await startMockQdrant();
+  saveConfig({
+    qdrantUrl: qdrant.url,
+    qdrantApiKey: "super-secret-qdrant-key",
+    openaiApiKey: "super-secret-openai-key",
+    embedProvider: "builtin",
+    embedDim: 64,
+    configUiPort: 8769,
+  });
+});
+
+after(async () => {
+  if (qdrant) await qdrant.close();
+  fs.rmSync(TMP, { recursive: true, force: true });
+});
+
+describe("core/embedder.js", () => {
+  it("produces distinct normalized vectors for Persian and Unicode text", () => {
+    const v1 = builtinEmbed("احراز هویت کاربران و توکن", 64);
+    const v2 = builtinEmbed("پایگاه داده کیودرانت و جستجو", 64);
+    const vEn = builtinEmbed("authentication token middleware", 64);
+    assert.equal(v1.length, 64);
+    assert.ok(Math.abs(Math.hypot(...v1) - 1.0) < 1e-6);
+    assert.ok(Math.abs(Math.hypot(...v2) - 1.0) < 1e-6);
+    // Must not collapse to [1, 0, 0, ...]
+    assert.notEqual(v1[0], 1.0);
+    assert.notDeepEqual(v1, v2);
+    assert.notDeepEqual(v1, vEn);
+  });
+});
+
+describe("core/chunker.js", () => {
+  it("ignores braces inside strings, template literals, and comments", () => {
+    const code = [
+      "export function alpha(x) {",
+      '  const a = "}";',
+      "  // { unbalanced comment brace",
+      "  /* } block comment brace */",
+      "  const tpl = `hello } ${x ? '{' : '}'} world`;",
+      "  return a + tpl;",
+      "}",
+      "export function beta() {",
+      "  return 42;",
+      "}",
+    ].join("\n");
+    const chunks = chunkFile("sample.js", code);
+    const alpha = chunks.find((c) => c.symbolName === "alpha");
+    const beta = chunks.find((c) => c.symbolName === "beta");
+    assert.ok(alpha);
+    assert.equal(alpha.startLine, 1);
+    assert.equal(alpha.endLine, 7);
+    assert.ok(beta);
+    assert.equal(beta.startLine, 8);
+    assert.equal(beta.endLine, 10);
+  });
+});
+
+describe("core/store.js & core/qdrant.js", () => {
+  it("enforces repo boundary, allowlist, and binary/size checks in getSymbol", () => {
+    const repo = path.join(TMP, "sym-repo");
+    const outside = path.join(TMP, "outside.js");
+    fs.mkdirSync(repo, { recursive: true });
+    const inside = path.join(repo, "ok.js");
+    const binFile = path.join(repo, "data.bin");
+    fs.writeFileSync(inside, "export function hello() { return 1; }\n", "utf8");
+    fs.writeFileSync(outside, "export function secret() {}\n", "utf8");
+    fs.writeFileSync(binFile, Buffer.from([0x89, 0x50, 0x00, 0x47]));
+
+    // Blocked when not in allowlist
+    const deniedAllow = getSymbol(repo, "ok.js");
+    assert.equal(deniedAllow.found, false);
+    assert.match(deniedAllow.error, /allowlist/i);
+
+    addPolicyRule(repo, false);
+    assert.equal(isPathAllowed(inside).allowed, true);
+
+    // Allowed file inside repo works
+    const ok = getSymbol(repo, "ok.js", "hello");
+    assert.equal(ok.found, true);
+    assert.equal(ok.symbol_name, "hello");
+
+    // Path traversal / outside file is rejected
+    const trav = getSymbol(repo, "../outside.js");
+    assert.equal(trav.found, false);
+    assert.match(trav.error, /outside repository root/i);
+
+    // Binary file is rejected
+    const bin = getSymbol(repo, "data.bin");
+    assert.equal(bin.found, false);
+    assert.match(bin.error, /Binary file/i);
+  });
+
+  it("ensures payload indexes even on pre-existing collections", async () => {
+    const preName = "preexisting_memories";
+    qdrant.collections.set(preName, { dim: 64, points: new Map() });
+    const repo = path.join(TMP, "idx-repo");
+    fs.mkdirSync(repo, { recursive: true });
+    addPolicyRule(repo, false);
+
+    const cfg = { ...loadConfig(), memoryCollection: preName };
+    const saved = await saveMemory({ repoPath: repo, content: "Decision one", kind: "decision" }, cfg);
+    assert.ok(saved.id);
+    const fields = qdrant.createdIndexes
+      .filter((x) => x.collection === preName)
+      .map((x) => x.field);
+    assert.ok(fields.includes("repo_id"));
+    assert.ok(fields.includes("kind"));
+    assert.ok(fields.includes("active"));
+  });
+
+  it("sorts globally before slicing in listMemories/recentMemories and deletes full UUID past 1000", async () => {
+    const colName = "many_memories";
+    const points = new Map();
+    const repoId = "local/many-test";
+    for (let i = 0; i < 1050; i++) {
+      const id = `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+      // Place newest timestamps at the very END of the collection
+      const ts = new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString();
+      points.set(id, {
+        id,
+        vector: new Array(64).fill(0),
+        payload: { repo_id: repoId, kind: "decision", content: `mem-${i}`, created_at: ts, active: true },
+      });
+    }
+    const inactiveId = "11111111-1111-4111-8111-111111111111";
+    points.set(inactiveId, {
+      id: inactiveId,
+      vector: new Array(64).fill(0),
+      payload: { repo_id: repoId, kind: "handoff", content: "old inactive", created_at: "2025-01-01T00:00:00Z", active: false },
+    });
+    qdrant.collections.set(colName, { dim: 64, points });
+
+    const cfg = { ...loadConfig(), memoryCollection: colName };
+    const recent = await recentMemories(repoId, 3, cfg, true);
+    assert.equal(recent.length, 3);
+    assert.equal(recent[0].content, "mem-1049");
+    assert.equal(recent[1].content, "mem-1048");
+
+    const listed = await listMemories(repoId, 5, cfg);
+    assert.equal(listed.length, 5);
+    assert.equal(listed[0].content, "mem-1049");
+
+    // Delete point #1049 (beyond first 1000) and inactive point directly by UUID
+    const del1049 = await deleteMemory("00000000-0000-4000-8000-000000001049", cfg);
+    assert.equal(del1049.status, "deleted");
+    assert.equal(points.has("00000000-0000-4000-8000-000000001049"), false);
+
+    const delInactive = await deleteMemory(inactiveId, cfg);
+    assert.equal(delInactive.status, "deleted");
+    assert.equal(points.has(inactiveId), false);
+  });
+
+  it("checks beyond 5,000 memories before deleting by prefix", async () => {
+    const first = "abcd0000-0000-4000-8000-000000000000";
+    const last = "abcd0001-0000-4000-8000-000000000000";
+    const points = new Map([[first, { id: first }]]);
+    for (let i = 1; i < 5000; i++) {
+      const id = `dddd0000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+      points.set(id, { id });
+    }
+    points.set(last, { id: last });
+    const cfg = { ...loadConfig(), memoryCollection: "prefix_collision" };
+    qdrant.collections.set(cfg.memoryCollection, { dim: 64, points });
+
+    assert.deepEqual(await deleteMemory("abcd", cfg), {
+      status: "ambiguous",
+      matches: [first, last],
+    });
+    assert.equal(points.size, 5001);
+    assert.equal((await deleteMemory("abcd0001", cfg)).status, "deleted");
+    assert.ok(points.has(first));
+    assert.ok(!points.has(last));
+  });
+
+  it("keeps old vectors on rejected or partial upserts and cleans them up on retry", async () => {
+    for (const mode of ["repository", "file"]) {
+      const repo = path.join(TMP, `write-fail-${mode}`);
+      fs.mkdirSync(repo);
+      addPolicyRule(repo, false);
+      const file = path.join(repo, "app.js");
+      fs.writeFileSync(file, "export function original() { return 1; }\n");
+      const cfg = { ...loadConfig(), codeCollection: `write_failure_${mode}` };
+      const index = () => mode === "repository" ? indexRepo(repo, cfg) : indexFile(repo, file, cfg);
+
+      assert.equal((await index()).chunks_upserted, 1);
+      const { points } = qdrant.collections.get(cfg.codeCollection);
+      const originalId = points.keys().next().value;
+      fs.writeFileSync(file, Array.from({ length: 65 }, (_, i) =>
+        `export function replacement${i}() { return 2; }\n`
+      ).join(""));
+      let writes = 0;
+      qdrant.setForceNextError({
+        status: 503,
+        message: "Test write failure",
+        matches: (method, route) =>
+          method === "PUT" && route.endsWith("/points") && ++writes === 2,
+      });
+
+      assert.equal((await index()).unavailable, true);
+      assert.equal(points.size, 65);
+      assert.ok(points.has(originalId));
+      assert.equal((await index()).chunks_upserted, 65);
+      assert.equal(points.size, 65);
+      assert.ok(!points.has(originalId));
+
+      fs.unlinkSync(file);
+      await index();
+      assert.equal(points.size, 0);
+    }
+  });
+
+  it("preserves existing Qdrant vectors when embedBatch fails during indexRepo", async () => {
+    const repo = path.join(TMP, "embed-fail-repo");
+    fs.mkdirSync(repo, { recursive: true });
+    addPolicyRule(repo, false);
+    const f = path.join(repo, "app.js");
+    fs.writeFileSync(f, "export function v1() { return 1; }\n", "utf8");
+
+    const colName = "atomic_code_chunks";
+    const okCfg = { ...loadConfig(), codeCollection: colName, embedProvider: "builtin", embedDim: 64 };
+    const first = await indexRepo(repo, okCfg);
+    assert.equal(first.chunks_upserted, 1);
+    assert.equal(qdrant.collections.get(colName).points.size, 1);
+
+    // Modify file and trigger embedder failure (openai with unreachable URL)
+    fs.writeFileSync(f, "export function v2() { return 2; }\n", "utf8");
+    const badCfg = { ...okCfg, embedProvider: "openai", openaiBaseUrl: "http://127.0.0.1:1" };
+    const second = await indexRepo(repo, badCfg);
+    assert.equal(second.unavailable, true);
+    // Original point must STILL exist in Qdrant!
+    assert.equal(qdrant.collections.get(colName).points.size, 1);
+  });
+
+  it("surfaces clear HTTP 400 dimension-mismatch message instead of unreachable", async () => {
+    const colName = "dim_mismatch_col";
+    qdrant.collections.set(colName, { dim: 128, points: new Map() });
+    const repo = path.join(TMP, "dim-repo");
+    fs.mkdirSync(repo, { recursive: true });
+    addPolicyRule(repo, false);
+
+    const cfg = { ...loadConfig(), memoryCollection: colName, embedDim: 64 };
+    const res = await saveMemory({ repoPath: repo, content: "hello", kind: "gotcha" }, cfg);
+    assert.equal(res.unavailable, true);
+    assert.equal(res.status, 400);
+    assert.match(res.message, /dimension mismatch/i);
+  });
+});
+
+describe("core/http-api.js", () => {
+  it("masks secrets on GET, preserves masked secrets on PUT, blocks bad Host/Origin, and returns 503 when Qdrant is offline", async () => {
+    const handler = createApiHandler({ apiPrefix: "/api", serveHtmlAtRoot: true });
+    const apiServer = http.createServer((req, res) => void handler(req, res));
+    await new Promise((r) => apiServer.listen(0, "127.0.0.1", r));
+    const { port } = apiServer.address();
+    const base = `http://127.0.0.1:${port}`;
+
+    try {
+      // 1. GET /api/config masks secrets
+      const cfgResp = await fetch(`${base}/api/config`);
+      assert.equal(cfgResp.status, 200);
+      const cfgData = await cfgResp.json();
+      assert.equal(cfgData.config.qdrantApiKey, "***");
+      assert.equal(cfgData.config.openaiApiKey, "***");
+      assert.equal(cfgData.config.hasQdrantApiKey, true);
+
+      // 2. PUT /api/config with "***" preserves existing secret on disk
+      const putResp = await fetch(`${base}/api/config`, {
+        method: "PUT",
+        headers: { "content-type": "application/json", origin: `http://127.0.0.1:${port}` },
+        body: JSON.stringify({ qdrantApiKey: "***", configUiPort: 8770 }),
+      });
+      assert.equal(putResp.status, 200);
+      assert.equal(loadConfig().qdrantApiKey, "super-secret-qdrant-key");
+      assert.equal(loadConfig().configUiPort, 8770);
+
+      // 3. Reject cross-origin mutating request
+      const csrfResp = await fetch(`${base}/api/telemetry/clear`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "https://evil.example" },
+        body: "{}",
+      });
+      assert.equal(csrfResp.status, 403);
+
+      // 4. Reject non-local Host header (DNS rebinding protection)
+      const rebindStatus = await new Promise((resolve, reject) => {
+        const req = http.request(
+          { host: "127.0.0.1", port, path: "/api/config", headers: { host: "evil.attacker.test" } },
+          (res) => {
+            res.resume();
+            resolve(res.statusCode);
+          }
+        );
+        req.on("error", reject);
+        req.end();
+      });
+      assert.equal(rebindStatus, 403);
+
+      // 5. Handle malformed DELETE encoding cleanly with 400 (not 500)
+      const badDel = await fetch(`${base}/api/memories/%ZZ`, { method: "DELETE" });
+      assert.equal(badDel.status, 400);
+
+      // 6. Handle non-numeric ?limit=abc without failing
+      const badLim = await fetch(`${base}/api/memories?limit=abc`);
+      assert.equal(badLim.status, 200);
+
+      // 7. Return HTTP 503 when Qdrant is offline on POST /api/memories
+      const origUrl = loadConfig().qdrantUrl;
+      saveConfig({ qdrantUrl: "http://127.0.0.1:1" });
+      try {
+        const repo = path.join(TMP, "offline-repo");
+        fs.mkdirSync(repo, { recursive: true });
+        const offlineSave = await fetch(`${base}/api/memories`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ repo_path: repo, kind: "decision", content: "must fail" }),
+        });
+        assert.equal(offlineSave.status, 503);
+      } finally {
+        saveConfig({ qdrantUrl: origUrl });
+      }
+    } finally {
+      await new Promise((r) => apiServer.close(r));
+    }
+  });
+});
+
+describe("Hooks, Telemetry, MCP & DSH Plugin", () => {
+  it("enforces allowlist in DSH Read Guard and uses session cwd in post-execute", () => {
+    const registeredGuards = [];
+    const registeredPost = [];
+    const mockCtx = {
+      tools: {
+        register() {},
+        guard(fn) {
+          registeredGuards.push(fn);
+        },
+      },
+      inject() {},
+      on(ev, fn) {
+        if (ev === "tools/post-execute") registeredPost.push(fn);
+      },
+    };
+    applyDsh(mockCtx);
+    assert.equal(registeredGuards.length, 1);
+
+    const guard = registeredGuards[0];
+    const unallowedDir = path.join(TMP, "dsh-unallowed");
+    const allowedDir = path.join(TMP, "dsh-allowed");
+    fs.mkdirSync(unallowedDir, { recursive: true });
+    fs.mkdirSync(allowedDir, { recursive: true });
+    addPolicyRule(allowedDir, false);
+
+    const bigBody = Array.from({ length: 450 }, (_, i) => `function f${i}() { return ${i}; }`).join("\n");
+    const fUnallowed = path.join(unallowedDir, "big.js");
+    const fAllowed = path.join(allowedDir, "big.js");
+    fs.writeFileSync(fUnallowed, bigBody, "utf8");
+    fs.writeFileSync(fAllowed, bigBody, "utf8");
+
+    // Must NOT block files outside allowlist
+    const rUnallowed = guard({ name: "read", args: { file_path: fUnallowed }, sessionId: "s1" });
+    assert.equal(rUnallowed, undefined);
+
+    // Must block oversized file inside allowlist on first attempt
+    const rAllowed = guard({ name: "read", args: { file_path: fAllowed }, sessionId: "s1", cwd: allowedDir });
+    assert.equal(typeof rAllowed, "string");
+    assert.match(rAllowed, />400/);
+  });
+
+  it("blocks unsafe chained commands in RTK pre_run_command hook", () => {
+    const res = spawnSync(process.execPath, [path.join(AGY_ROOT, "scripts", "pre_run_command.mjs")], {
+      input: JSON.stringify({
+        conversationId: "c1",
+        toolCall: { name: "run_command", args: { CommandLine: "rm -rf /tmp/x && git status" } },
+      }),
+      encoding: "utf8",
+      env: { ...process.env, QDRANT_TEAM_MEMORY_CONFIG_DIR: CFG_DIR, QDRANT_TEAM_MEMORY_CACHE_DIR: CACHE_DIR },
+    });
+    assert.equal(res.status, 0);
+    const parsed = JSON.parse(res.stdout);
+    assert.equal(parsed.decision, "allow");
+    assert.equal(parsed.overwrite, undefined);
+  });
+
+  it("records and trims telemetry safely without leaving lockfiles behind", () => {
+    recordEvent({ platform: "antigravity", sessionId: "t1", event: "search_code", latencyMs: 12 });
+    const data = readTelemetry({ sessionId: "t1" });
+    assert.ok(data.summary.totalEvents >= 1);
+    assert.equal(fs.existsSync(`${getTelemetryPath()}.trim.lock`), false);
+  });
+
+  it("responds to MCP initialize and tools/list in NDJSON and LSP framing", () => {
+    const req1 = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" });
+    const req2 = JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+    const ndjson = spawnSync(process.execPath, [path.join(AGY_ROOT, "bin", "mcp-server.mjs")], {
+      input: `${req1}\n${req2}\n`,
+      encoding: "utf8",
+      env: { ...process.env, AGY_TM_NO_UI_SERVER: "1", QDRANT_TEAM_MEMORY_CONFIG_DIR: CFG_DIR, QDRANT_TEAM_MEMORY_CACHE_DIR: CACHE_DIR },
+    });
+    assert.equal(ndjson.status, 0);
+    const msgs = ndjson.stdout.trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(msgs.length, 2);
+    assert.equal(msgs[1].result.tools.length, 7);
+
+    const lsp = spawnSync(process.execPath, [path.join(CODEX_ROOT, "bin", "mcp-server.mjs")], {
+      input: `Content-Length: ${Buffer.byteLength(req1, "utf8")}\r\n\r\n${req1}`,
+      encoding: "utf8",
+      env: { ...process.env, CODEX_TM_NO_UI_SERVER: "1", QDRANT_TEAM_MEMORY_CONFIG_DIR: CFG_DIR, QDRANT_TEAM_MEMORY_CACHE_DIR: CACHE_DIR },
+    });
+    assert.equal(lsp.status, 0);
+    assert.ok(lsp.stdout.startsWith("Content-Length:"));
+  });
+});

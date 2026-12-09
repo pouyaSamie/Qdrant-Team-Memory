@@ -1,0 +1,92 @@
+# `dshqdrant-teamMemory`
+
+Self-contained Qdrant-backed **persistent team memory**, **AST code symbol search**, **token-saving read guard**, and **Live Session Telemetry UI** for DeepSeek Harness.
+
+Zero external Python/FastAPI service is needed — only **Node.js ≥ 20** and a running **Qdrant** instance.
+
+```text
+DeepSeek Harness Session ──▶ dshqdrant-teamMemory (tools + guards + post-edit hooks)
+                                   │
+                                   ├──▶ Qdrant REST API (:6333) [code_chunks & team_memories]
+                                   └──▶ Embedder (auto: Ollama bge-m3 → OpenAI-compat → built-in)
+```
+
+---
+
+## Installation
+
+- **Command line (`dsh web`):** Run this command, then restart `dsh web`:
+
+  ```sh
+  dsh plugin --profile web add /path/to/dshqdrant-teamMemory-0.1.0.tgz
+  ```
+
+- **Custom profile:** Replace `web` with your actual profile name:
+
+  ```sh
+  dsh plugin --profile <profile> add /path/to/dshqdrant-teamMemory-0.1.0.tgz
+  ```
+
+- **DSH Desktop app:** Running `dsh plugin --profile web add ...` updates `profiles/web`, which is separate if your Desktop app manages its own profile. Install through **Plugins → Add plugin** in the Desktop app (choosing the `.tgz` tarball), then restart the app.
+
+---
+
+## Where to Open the UI
+
+1. **Inside every conversation:** Click the **`Memory`** tab right next to `Chat | Trajectory | Context | Fleet`. It opens on **Live Session** telemetry scoped to your current thread (with a quick switcher for **All Sessions**).
+2. **Global control center:** Click **`Team Memory`** in the left sidebar.
+3. **Configuration settings:** Open **Settings → `dshqdrant-teamMemory`**.
+
+---
+
+## First-Time Configuration (2 Minutes)
+
+1. Open the **`Configuration`** tab.
+2. Set **Qdrant URL** (default `http://127.0.0.1:6333`) and optional **Qdrant API Key**.
+3. Click **Test Connection** → verify it reports `Connected`, then click **Save Configuration**.
+4. Choose your **Embedding Backend** (default `auto`):
+   - `auto`: uses Ollama (`bge-m3` on `http://127.0.0.1:11434`) if running, else OpenAI-compatible `/embeddings` if a Base URL is configured, else the built-in zero-dependency SHA-1 trigram embedder.
+   - All embeddings share the configured **Vector Dim** (`1024` default). Do not change vector dim on an existing non-empty collection.
+5. Open the **`Allowlist`** tab and add your main workspace root (for example `/home/user/workspace`).
+   - All existing subfolders and any new projects you create inside that root are automatically included.
+   - Add an exclusion (`+ Exclude (!)` or prefix `!`) for folders you never want indexed (e.g. `!/home/user/workspace/models`), or place an empty `.team-memory-ignore` file inside any folder.
+
+---
+
+## Live Session Dashboard & Charts
+
+The **Live Session** tab auto-refreshes every **5 seconds** and tracks telemetry across all sessions (`~/.cache/qdrant-team-memory/telemetry.jsonl`):
+
+- **Session Switcher Bar:** Switch between **All Sessions** or any individual thread (`DSH`, `AGY`, or `Codex` badge + live green active indicator + saved token total).
+- **KPI Strip:** Estimated Tokens Saved, Read Guards & Rewrites, Memories & Searches, and Average Qdrant Latency (ms).
+- **Token Savings Breakdown (Donut Chart):** Visual share of tokens saved by `Read Guard (Large)`, `Read Guard (Duplicate)`, `Symbol Slicing`, and `Code Hints & Briefs`.
+- **Activity & Savings Timeline:** 12 chronological buckets plotting event volume bars against the tokens-saved trend line.
+- **Operation Breakdown & Repo Footprint:** Per-tool call counts with average Qdrant latency (ms), plus chunk vs. memory size across repositories.
+- **Live Event Stream & Inspector:** Filter by `all | guards | search | memory | index` and click any row to inspect its exact timestamp, repo, latency, token savings, and detail.
+
+---
+
+## Tools & Lifecycle Hooks Included
+
+### Model Tools
+| Tool | Purpose |
+|---|---|
+| `team_memory_get_repo_context` | Compact repo map, git branch/recent commits, and up to 5 active memories |
+| `team_memory_search_code` | Semantic AST symbol search returning file paths, symbol names, and line ranges |
+| `team_memory_get_symbol` | Returns a file's compact `## Symbols` outline or a single symbol's numbered lines |
+| `team_memory_index_repo` | Incremental SHA-1 diff indexing into Qdrant (respects `allow.txt`) |
+| `team_memory_search_memory` | Semantic search over persistent `decision`, `gotcha`, `rejected_approach`, `handoff`, and `architecture` notes |
+| `team_memory_save_memory` | Stores a durable 1–3 sentence memory in Qdrant (optionally superseding an older ID) |
+
+### Hooks (Toggleable in `Configuration`)
+- **Prompt Instructions (`sessionBrief`):** Injects concise tool usage reminders into the system prompt.
+- **Read Guard (`readGuard`):** Blocks duplicate unchanged `read` calls within 12 steps and blocks first unbounded `>400`-line reads while returning a compact symbol outline inline (retrying once is allowed).
+- **Post-Edit Auto Index (`postEditIndex`):** Automatically re-indexes modified allowlisted files after `edit`/`write` calls.
+
+---
+
+## Troubleshooting
+
+- **Qdrant unreachable banner:** Ensure Qdrant is running (`curl http://127.0.0.1:6333/collections`), update the URL in **Configuration**, and click **Test Connection**.
+- **Switching from `auto` to `builtin` vs `ollama`:** All embeddings default to `1024` dims so switching `Qdrant` works cleanly, though semantic quality is much higher with `ollama` (`bge-m3`) or an OpenAI-compatible embedding model.
+- **GPU VRAM cleanup:** Click **Free VRAM** in the top hero bar to immediately unload the Ollama model (`keep_alive: 0`).

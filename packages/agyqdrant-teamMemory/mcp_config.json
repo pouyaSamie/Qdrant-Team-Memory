@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "agyqdrant-teammemory": {
+      "command": "./bin/mcp-server.sh",
+      "args": []
+    }
+  }
+}

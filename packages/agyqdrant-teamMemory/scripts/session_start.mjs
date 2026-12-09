@@ -1,0 +1,109 @@
+#!/usr/bin/env node
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { isPathAllowed, loadConfig } from "../core/config.js";
+import {
+  formatSessionBrief,
+  getRepoContext,
+  gitMetadata,
+  resolveRepoRoot,
+} from "../core/store.js";
+import { recordEvent } from "../core/telemetry.js";
+
+function failOpen() {
+  process.stdout.write("{}\n");
+  process.exit(0);
+}
+
+async function readStdin() {
+  const chunks = [];
+  for await (const c of process.stdin) chunks.push(c);
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+async function main() {
+  let payload = {};
+  try {
+    const raw = await readStdin();
+    payload = raw.trim() ? JSON.parse(raw) : {};
+  } catch {
+    failOpen();
+  }
+
+  const cfg = loadConfig();
+  if (!cfg.hooks.sessionBrief) failOpen();
+
+  const workspacePaths = payload.workspacePaths || [];
+  const rawRepo = workspacePaths[0] || payload.cwd || "";
+  if (!rawRepo || !fs.existsSync(rawRepo) || !fs.statSync(rawRepo).isDirectory()) {
+    failOpen();
+  }
+
+  const repoRoot = resolveRepoRoot(rawRepo);
+  if (!isPathAllowed(repoRoot).allowed) {
+    failOpen();
+  }
+
+  let brief = "";
+  let queued = false;
+  const convId = String(payload.conversationId || "default");
+  const t0 = Date.now();
+  try {
+    if (cfg.hooks.postEditIndex) {
+      const bgScript = path.resolve(
+        path.dirname(fileURLToPath(import.meta.url)),
+        "../bin/bg-index.mjs"
+      );
+      const child = spawn(process.execPath, [bgScript, "repo", repoRoot], {
+        detached: true,
+        stdio: "ignore",
+        env: {
+          ...process.env,
+          QDRANT_TM_PLATFORM: "antigravity",
+          QDRANT_TM_SESSION_ID: convId,
+        },
+      });
+      child.unref();
+      queued = true;
+    }
+  } catch {
+    // non-fatal
+  }
+
+  try {
+    const ctxData = await Promise.race([
+      getRepoContext(repoRoot, cfg, { platform: "antigravity", sessionId: convId, skipEvent: true }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 3500)),
+    ]);
+    const meta = gitMetadata(repoRoot);
+    const repoMap =
+      ctxData.repo_map && !String(ctxData.repo_map).startsWith("Not indexed yet.")
+        ? ctxData.repo_map
+        : "";
+    brief = formatSessionBrief(ctxData.repo_id, meta, ctxData.memories || [], repoMap, queued);
+    recordEvent({
+      platform: "antigravity",
+      sessionId: convId,
+      repoId: ctxData.repo_id,
+      event: "session_start",
+      latencyMs: Date.now() - t0,
+      tokensSavedEst: (ctxData.memories?.length || 0) * 120 + (repoMap ? 400 : 0),
+      detail: `${ctxData.memories?.length || 0} memories loaded`,
+      ok: true,
+    });
+  } catch {
+    failOpen();
+  }
+
+  if (!brief.trim()) failOpen();
+  process.stdout.write(
+    JSON.stringify({
+      injectSteps: [{ systemMessage: { systemMessage: brief.trim() } }],
+    }) + "\n"
+  );
+}
+
+main().catch(failOpen);

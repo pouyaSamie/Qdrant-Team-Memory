@@ -1,0 +1,58 @@
+{
+  "agyqdrant-teammemory-session-start": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./scripts/session_start.mjs",
+        "timeout": 10
+      }
+    ]
+  },
+  "agyqdrant-teammemory-pre-invocation": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./scripts/pre_invocation.mjs",
+        "timeout": 5
+      }
+    ]
+  },
+  "agyqdrant-teammemory-pre-tool": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/pre_run_command.mjs",
+            "timeout": 3
+          }
+        ]
+      },
+      {
+        "matcher": "read_file|view_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/pre_read_guard.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "agyqdrant-teammemory-post-edit": {
+    "PostToolUse": [
+      {
+        "matcher": "edit_file|write_file|replace_file_content|multi_replace_file_content|write_to_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/post_edit.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
