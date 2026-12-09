@@ -6,6 +6,16 @@ Search indexed project code and recall saved memories in DeepSeek Harness. The p
 
 [Download the release archive](https://github.com/pouyaSamie/Qdrant-Team-Memory/releases/latest) or build the plugin from source. [English guide](https://github.com/pouyaSamie/Qdrant-Team-Memory/blob/main/packages/dshqdrant-teamMemory/INSTALL_EN.md) · [راهنمای فارسی](https://github.com/pouyaSamie/Qdrant-Team-Memory/blob/main/packages/dshqdrant-teamMemory/INSTALL_FA.md)
 
+### Install from npm
+
+```sh
+dsh plugin --profile web add dshqdrant-teammemory
+```
+
+Replace `web` if you use a different profile, then restart DeepSeek Harness.
+
+### Install from an archive
+
 - **Command line (`dsh web`):** Run this command, then restart `dsh web`:
 
   ```sh

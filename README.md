@@ -10,13 +10,19 @@ You need Node.js 20 or later, your harness, and a running [Qdrant instance](http
 | --- | --- | --- |
 | Codex | [Codex archive](https://github.com/pouyaSamie/Qdrant-Team-Memory/releases/latest) or the marketplace catalog below | [Codex guide](packages/codexqdrant-teamMemory/README.md) |
 | Antigravity | [Antigravity archive](https://github.com/pouyaSamie/Qdrant-Team-Memory/releases/latest) | [Antigravity guide](packages/agyqdrant-teamMemory/README.md) |
-| DeepSeek Harness | [DeepSeek Harness archive](https://github.com/pouyaSamie/Qdrant-Team-Memory/releases/latest) | [DeepSeek Harness guide](packages/dshqdrant-teamMemory/README.md) |
+| DeepSeek Harness | [npm package](https://www.npmjs.com/package/dshqdrant-teammemory) or [release archive](https://github.com/pouyaSamie/Qdrant-Team-Memory/releases/latest) | [DeepSeek Harness guide](packages/dshqdrant-teamMemory/README.md) |
 
 For Codex, add the GitHub-backed catalog and install the plugin:
 
 ```sh
 codex plugin marketplace add pouyaSamie/Qdrant-Team-Memory
 codex plugin add codexqdrant-teammemory@qdrant-team-memory
+```
+
+For DeepSeek Harness, install from npm and restart the harness:
+
+```sh
+dsh plugin --profile web add dshqdrant-teammemory
 ```
 
 See the [archive installation guide](dist/README.md) for the filenames and commands to use with release downloads.
