@@ -2,6 +2,15 @@
 
 Qdrant-backed plugins that give Codex, Antigravity, and DeepSeek Harness shared project memory and semantic code search across sessions.
 
+## Install from the Codex marketplace catalog
+
+```sh
+codex plugin marketplace add pouyaSamie/Qdrant-Team-Memory
+codex plugin add codexqdrant-teammemory@qdrant-team-memory
+```
+
+Reopen Codex and look for Qdrant Team Memory under Plugins.
+
 ## Install from source
 
 Use Node.js 20 or later and a running Qdrant instance. Clone this repository and run the command for your harness from the repository root.

@@ -32,8 +32,8 @@ const path = require("path");
 const targetDir = process.argv[1];
 const mcpPath = path.join(targetDir, "mcp_config.json");
 const cfg = JSON.parse(fs.readFileSync(mcpPath, "utf8"));
-if (cfg.mcpServers && cfg.mcpServers["agyqdrant-teammemory"]) {
-  cfg.mcpServers["agyqdrant-teammemory"].command = path.join(targetDir, "bin", "mcp-server.sh");
+if (cfg.mcpServers && cfg.mcpServers["qdrant"]) {
+  cfg.mcpServers["qdrant"].command = path.join(targetDir, "bin", "mcp-server.sh");
 }
 fs.writeFileSync(mcpPath, JSON.stringify(cfg, null, 2) + "\n", "utf8");
 ' "$TARGET_DIR"

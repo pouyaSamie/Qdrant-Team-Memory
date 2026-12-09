@@ -40,5 +40,15 @@
       "immediately": true,
       "inject": []
     }
+  },
+  "author": "Qdrant Team Memory",
+  "homepage": "https://github.com/pouyaSamie/Qdrant-Team-Memory/tree/main/packages/dshqdrant-teamMemory#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pouyaSamie/Qdrant-Team-Memory.git",
+    "directory": "packages/dshqdrant-teamMemory"
+  },
+  "bugs": {
+    "url": "https://github.com/pouyaSamie/Qdrant-Team-Memory/issues"
   }
 }

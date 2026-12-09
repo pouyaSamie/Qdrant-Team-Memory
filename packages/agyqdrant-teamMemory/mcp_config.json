@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "agyqdrant-teammemory": {
+    "qdrant": {
       "command": "./bin/mcp-server.sh",
       "args": []
     }

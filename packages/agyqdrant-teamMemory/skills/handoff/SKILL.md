@@ -11,7 +11,7 @@ When finishing a phase, reaching high step counts, or pausing work:
    - What is complete & verified (exact files, symbols, test status)
    - Current state / active blocker or open decision
    - Exact next concrete step
-2. Persist it using `call_mcp_tool` on `ServerName: "agyqdrant-teammemory_agyqdrant-teammemory"` (or `"agyqdrant-teammemory"` if registered globally), `ToolName: "save_memory"`:
+2. Persist it using `call_mcp_tool` on `ServerName: "agyqdrant-teammemory_qdrant"` (or `"qdrant"` if registered globally), `ToolName: "save_memory"`:
    - `repo_path`: active workspace root
    - `kind`: `"handoff"`
    - `content`: the 1–3 sentence summary

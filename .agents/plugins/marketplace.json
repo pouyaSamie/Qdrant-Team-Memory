@@ -1,0 +1,20 @@
+{
+  "name": "qdrant-team-memory",
+  "interface": {
+    "displayName": "Qdrant Team Memory"
+  },
+  "plugins": [
+    {
+      "name": "codexqdrant-teammemory",
+      "source": {
+        "source": "local",
+        "path": "./packages/codexqdrant-teamMemory"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_USE"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

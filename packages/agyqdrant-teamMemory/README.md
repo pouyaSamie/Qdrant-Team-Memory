@@ -66,7 +66,7 @@ The **`Live Session`** tab (auto-refreshes every 5s) gives full visibility into 
 
 ## Hooks & MCP Tools Reference
 
-### MCP Tools (`agyqdrant-teammemory`)
+### MCP Tools (`agyqdrant-teammemory_qdrant`)
 - `get_repo_context` — Repo map + git branch/recent commits + top 5 active memories
 - `search_code` — Semantic AST symbol search returning file + line ranges
 - `get_symbol` — Compact `## Symbols` outline or numbered symbol slice
