@@ -12,7 +12,8 @@ const DIST = path.join(ROOT, "dist");
 const AGY_DIR = path.join(PACKAGES, "agyqdrant-teamMemory");
 const CODEX_DIR = path.join(PACKAGES, "codexqdrant-teamMemory");
 const DSH_SRC = path.join(PACKAGES, "dshqdrant-teamMemory");
-const DSH_TGZ = path.join(DIST, "dshqdrant-teamMemory-0.1.0.tgz");
+const DSH_MANIFEST = JSON.parse(fs.readFileSync(path.join(DSH_SRC, "package.json"), "utf8"));
+const DSH_TGZ = path.join(DIST, `${path.basename(DSH_SRC)}-${DSH_MANIFEST.version}.tgz`);
 
 const CANONICAL_CORE = path.join(PACKAGES, "shared-core");
 const TARGET_CORES = [AGY_DIR, CODEX_DIR, DSH_SRC].map((dir) => path.join(dir, "core"));
@@ -74,9 +75,8 @@ function packDshTgz() {
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-pack-"));
   const pkgDir = path.join(stage, "package");
   try {
-    const manifest = JSON.parse(fs.readFileSync(path.join(DSH_SRC, "package.json"), "utf8"));
     fs.mkdirSync(pkgDir);
-    for (const entry of ["package.json", ...manifest.files]) {
+    for (const entry of ["package.json", ...DSH_MANIFEST.files]) {
       fs.cpSync(path.join(DSH_SRC, entry), path.join(pkgDir, entry), { recursive: true });
     }
     fs.mkdirSync(DIST, { recursive: true });
@@ -90,11 +90,15 @@ function packDshTgz() {
 function packDistArchives() {
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), "team-memory-dist-"));
   try {
-    for (const src of [AGY_DIR, CODEX_DIR]) {
+    for (const [src, manifestPath] of [
+      [AGY_DIR, "plugin.json"],
+      [CODEX_DIR, ".codex-plugin/plugin.json"],
+    ]) {
       const folder = path.basename(src);
-      const tarName = folder + "-0.1.0.tar.gz";
+      const { version } = JSON.parse(fs.readFileSync(path.join(src, manifestPath), "utf8"));
+      const tarName = `${folder}-${version}.tar.gz`;
       execFileSync("tar", ["-czf", path.join(DIST, tarName), "-C", PACKAGES, folder], { stdio: "inherit" });
-      packZip(PACKAGES, folder);
+      packZip(PACKAGES, folder, version);
     }
 
     const folder = path.basename(DSH_SRC);
@@ -104,14 +108,14 @@ function packDistArchives() {
       fs.copyFileSync(path.join(DSH_SRC, entry), path.join(wrapper, entry));
     }
     fs.copyFileSync(DSH_TGZ, path.join(wrapper, path.basename(DSH_TGZ)));
-    packZip(stage, folder);
+    packZip(stage, folder, DSH_MANIFEST.version);
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }
 }
 
-function packZip(parent, folder) {
-  const target = path.join(DIST, folder + "-0.1.0.zip");
+function packZip(parent, folder, version) {
+  const target = path.join(DIST, `${folder}-${version}.zip`);
   const staged = path.join(os.tmpdir(), folder + "-" + crypto.randomUUID() + ".zip");
   try {
     execFileSync("zip", ["-qr", staged, folder], { cwd: parent, stdio: "inherit" });

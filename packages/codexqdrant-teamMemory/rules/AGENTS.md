@@ -1,4 +1,4 @@
-# Global Token & Memory Rules (`codexqdrant-teamMemory`)
+# Team Memory guidance for Codex
 
 1. **Use injected context & symbol search first:** Read the `SessionStart` brief and `UserPromptSubmit` code hints before opening full files.
 2. **MCP tools (`codexqdrant_teammemory`):**

@@ -1,4 +1,4 @@
-# Global Token & Memory Rules (`agyqdrant-teamMemory`)
+# Team Memory guidance for Antigravity
 
 1. **Use injected context & symbol pointers first:** Read the `SessionStart` brief and `[team-memory code hints]` first before calling `read_file`.
 2. **MCP cheat sheet (`call_mcp_tool` with `ServerName: "agyqdrant-teammemory_qdrant"` when installed as a plugin, or `"qdrant"` if registered globally):**
@@ -10,6 +10,4 @@
    - `save_memory` — `{"repo_path": "...", "content": "...", "kind": "decision|rejected_approach|gotcha|handoff|architecture", "supersedes_id": ""}`
    - `configure_team_memory` — inspect/update Qdrant address or get the local Web Config UI URL (`http://127.0.0.1:8769`).
 3. **Avoid full-file & duplicate reads:** Call `get_symbol` before reading large files; use targeted `StartLine`/`EndLine` ranges only when editing.
-4. **Isolate noisy exploration & logs:** Delegate 4+ file audits or noisy test-log triage to a `flash` `research` subagent.
-5. **Terse-lite output & crisp memories:** Skip conversational filler, never restate unchanged code, use concise bullets while keeping file paths, symbols, commands, and errors exact. Keep `save_memory` entries to 1–3 factual sentences.
-6. **Keep sessions short:** For multi-phase work, save a `handoff` via `save_memory` every 1–2 phases and recommend starting a fresh chat to avoid quadratic token growth.
+4. Keep saved memories to 1–3 factual sentences. Use a handoff to record verified work, any blocker, and the next step when switching sessions.

@@ -1,5 +1,7 @@
 # راهنمای نصب و استفاده — `codexqdrant-teamMemory`
 
+[دانلود بسته‌های انتشار](https://github.com/pouyaSamie/Qdrant-Team-Memory/releases/latest) · [English](INSTALL_EN.md)
+
 افزونه مستقل **حافظه تیمی پایدار**، **جستجوی معنایی کد با AST**، **۴ هوک چرخه حیات Codex** (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`) و **داشبورد زنده وضعیت و تنظیمات** روی **Qdrant** برای **OpenAI Codex CLI و Codex Desktop** — بدون نیاز به سرور پایتون.
 
 ---

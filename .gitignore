@@ -6,3 +6,4 @@ node_modules/
 /dist/*.tar.gz
 /dist/*.tgz
 /dist/*.zip
+/dist/SHA256SUMS

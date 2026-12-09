@@ -1,40 +1,37 @@
-# Qdrant Team Memory — Distributable Plugin Suite
+# Install from release archives
 
-Three self-contained, zero-Python-server plugin packages backed directly by your running **Qdrant** instance (requiring only **Node.js ≥ 20**). All three share the same `~/.config/qdrant-team-memory/` configuration & `allow.txt` allowlist and stream into the same **Live Session Telemetry Dashboard** (`~/.cache/qdrant-team-memory/telemetry.jsonl`), so your friend can switch seamlessly between DeepSeek Harness, Antigravity, and Codex while keeping shared memories, code indexes, and token-savings analytics.
+Download the archive for your harness from [GitHub Releases](https://github.com/pouyaSamie/Qdrant-Team-Memory/releases/latest). Each release includes `SHA256SUMS` with the archive checksums. The examples use version `0.1.0`.
 
-| Platform | Package | Install Command | Where to Configure |
-|---|---|---|---|
-| **DeepSeek Harness** | `dshqdrant-teamMemory-0.1.0.tgz` | `dsh plugin --profile web add ./dshqdrant-teamMemory-0.1.0.tgz` *(or **Plugins → Add plugin** in Desktop)* | **`Memory`** conversation tab, sidebar **Team Memory**, or **Settings → `dshqdrant-teamMemory`** |
-| **Antigravity** | `agyqdrant-teamMemory-0.1.0.tar.gz` / `.zip` | `tar -xzf agyqdrant-teamMemory-0.1.0.tar.gz && cd agyqdrant-teamMemory && ./install.sh` | Live Web UI at **`http://127.0.0.1:8769`** *(or `configure_team_memory` MCP tool)* |
-| **OpenAI Codex** | `codexqdrant-teamMemory-0.1.0.tar.gz` / `.zip` | `tar -xzf codexqdrant-teamMemory-0.1.0.tar.gz && cd codexqdrant-teamMemory && ./install.sh` | Live Web UI at **`http://127.0.0.1:8769`** *(or `configure_team_memory` MCP tool)* |
+## Codex
 
----
-
-## Development, Sync & Testing
-
-Run these commands from the workspace root. The shared core lives in `packages/shared-core/` and is copied into all three plugin packages.
+Download `codexqdrant-teamMemory-0.1.0.tar.gz` and run:
 
 ```sh
-# Sync shared core/ modules across all 3 packages and rebuild dshqdrant-teamMemory-0.1.0.tgz
-node scripts/sync-and-pack.mjs
-
-# Also build distributable .tar.gz and .zip archives for Antigravity and Codex
-node scripts/sync-and-pack.mjs --archives
-
-# Verify core/ parity without modifying files
-node scripts/sync-and-pack.mjs --check
-
-# Run the automated unit & integration test suite
-node --test tests/suite.test.mjs
+tar -xzf codexqdrant-teamMemory-0.1.0.tar.gz
+cd codexqdrant-teamMemory
+bash install.sh
 ```
 
----
+The ZIP contains the same plugin files. Reopen Codex after installation. [Codex setup and uninstall guide](../packages/codexqdrant-teamMemory/README.md)
 
-## First-Time Friend Setup Checklist
+## Antigravity
 
-1. Ensure **Qdrant** is running (e.g. `http://127.0.0.1:6333`).
-2. Install one or more of the packages above.
-3. Open the plugin UI (**`Memory`** / **`Team Memory`** in DSH, or **`http://127.0.0.1:8769`** for Antigravity/Codex):
-   - Set your **Qdrant URL** & click **Test Connection** → **Save Configuration**.
-   - Open **Allowlist** and add your workspace folder (includes all subfolders & future projects automatically).
-4. Start coding — open **`Live Session`** anytime to view SVG charts of tokens saved, read-guard blocks, Qdrant latency, and the live event inspector.
+Download `agyqdrant-teamMemory-0.1.0.tar.gz` and run:
+
+```sh
+tar -xzf agyqdrant-teamMemory-0.1.0.tar.gz
+cd agyqdrant-teamMemory
+bash install.sh
+```
+
+The ZIP contains the same plugin files. Reopen Antigravity after installation. [Antigravity setup guide](../packages/agyqdrant-teamMemory/README.md)
+
+## DeepSeek Harness
+
+Download `dshqdrant-teamMemory-0.1.0.tgz` and run:
+
+```sh
+dsh plugin --profile web add "$PWD/dshqdrant-teamMemory-0.1.0.tgz"
+```
+
+Replace `web` if you use a different profile. In DeepSeek Harness Desktop, use **Plugins → Add plugin** and select the `.tgz`. The optional ZIP contains the same `.tgz` and both installation guides. Restart the harness after installation. [DeepSeek Harness setup guide](../packages/dshqdrant-teamMemory/README.md)

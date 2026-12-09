@@ -1,8 +1,6 @@
-# `codexqdrant-teamMemory` — Installation & Quick-Start Guide
+# Install Qdrant Team Memory for Codex
 
-Self-contained Qdrant-backed **persistent team memory**, **AST code symbol search**, **Codex lifecycle hooks** (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`), and a **Live Session Telemetry & Config Web UI** for **OpenAI Codex CLI & Codex Desktop**. Zero external Python server needed.
-
----
+[Release downloads](https://github.com/pouyaSamie/Qdrant-Team-Memory/releases/latest) · [راهنمای فارسی](INSTALL_FA.md)
 
 ## 1. Prerequisites
 
@@ -14,7 +12,7 @@ Self-contained Qdrant-backed **persistent team memory**, **AST code symbol searc
 
 ## 2. Installation
 
-1. Extract this zip archive and run the installer:
+1. Extract the ZIP from GitHub Releases and run the installer:
 
    ```sh
    unzip codexqdrant-teamMemory-0.1.0.zip
@@ -23,7 +21,7 @@ Self-contained Qdrant-backed **persistent team memory**, **AST code symbol searc
    ./install.sh
    ```
 
-   **What `./install.sh` configures safely:**
+   **What the archive installer changes**
    - Creates a local Codex Marketplace (`$CODEX_HOME/marketplaces/local-qdrant-plugins/`) and installs `codexqdrant-teammemory@local-qdrant-plugins` natively via `codex plugin marketplace add` + `codex plugin add` (backs up `config.toml` to `config.toml.bak-codexqdrant`; falls back cleanly to `[mcp_servers.codexqdrant_teammemory]` + standalone skills if the `codex` CLI is unavailable).
    - Installs hook scripts to `$CODEX_HOME/plugins/codexqdrant-teamMemory/` and merges the 4 hooks into `$CODEX_HOME/hooks.json` without overwriting existing hooks.
    - Appends a marked rules block to `$CODEX_HOME/AGENTS.md`.
@@ -73,5 +71,5 @@ All 3 plugins share one config file at `~/.config/qdrant-team-memory/config.json
 ## 5. Uninstall & Troubleshooting
 
 - **Clean Uninstall:** Run `~/.codex/plugins/codexqdrant-teamMemory/uninstall.sh` — removes only `codexqdrant-teamMemory` marketplace/plugin/hooks/rules entries while preserving all your existing `config.toml`, `hooks.json`, and `AGENTS.md` content.
-- **Plugin not visible in Codex Desktop:** Quit **Codex Desktop** completely (not just minimize) and reopen it so it reloads `~/.codex/config.toml`.
+- **Plugin not visible in Codex Desktop:** Quit **Codex Desktop** completely (not just minimize) and reopen it so it reloads the plugin configuration.
 - **Workspace not indexed in Qdrant:** Add that project's folder (or its parent folder) on the **`Allowlist`** tab at `http://127.0.0.1:8769`.

@@ -1,8 +1,6 @@
-# `dshqdrant-teamMemory` — Installation & Quick-Start Guide
+# Install Qdrant Team Memory for DeepSeek Harness
 
-Self-contained Qdrant-backed **persistent team memory**, **AST code symbol search**, **read guard**, **live token savings telemetry**, and **UI configuration** for **DeepSeek Harness**. Zero external Python server needed.
-
----
+[Release downloads](https://github.com/pouyaSamie/Qdrant-Team-Memory/releases/latest) · [راهنمای فارسی](INSTALL_FA.md)
 
 ## 1. Prerequisites
 
@@ -14,7 +12,7 @@ Self-contained Qdrant-backed **persistent team memory**, **AST code symbol searc
 
 ## 2. Installation
 
-1. Extract this zip archive:
+1. Extract the ZIP from GitHub Releases:
 
    ```sh
    unzip dshqdrant-teamMemory-0.1.0.zip
@@ -26,7 +24,7 @@ Self-contained Qdrant-backed **persistent team memory**, **AST code symbol searc
    - **Using `dsh web` / CLI:**
 
      ```sh
-     dsh plugin --profile web add ./dshqdrant-teamMemory-0.1.0.tgz
+     dsh plugin --profile web add "$PWD/dshqdrant-teamMemory-0.1.0.tgz"
      ```
 
      *(If you use a custom profile other than `web`, replace `web` with your profile name.)*
@@ -70,7 +68,7 @@ All 3 plugins (`dshqdrant-teamMemory`, `agyqdrant-teamMemory`, `codexqdrant-team
 
 The **`Live Session`** view (auto-refreshes every `5s`) shows:
 - **Session Switcher Bar:** Inspect **This Chat**, individual sessions (`DSH`, `AGY`, `Codex`), or **All Sessions**.
-- **Token Savings Spotlight:** Scoped tokens saved, All-Time Total Saved, equivalent full-file reads avoided (`~1,200 tok/file`), estimated cost avoided (`$3/M` standard & DeepSeek rates), per-platform breakdown, and a **Stacked Savings Distribution Bar**.
+- **Token Savings Spotlight:** Scoped tokens saved, All-Time Total Saved, equivalent full-file reads avoided (`~1,200 tok/file`), estimated cost avoided, per-platform breakdown, and a **Stacked Savings Distribution Bar**.
 - **Charts & Inspector:** Token Savings Donut Chart, 12-bucket Activity & Savings Timeline, Operation Breakdown & Latency, Repository Footprint, and Live Event Stream Inspector.
 
 ---

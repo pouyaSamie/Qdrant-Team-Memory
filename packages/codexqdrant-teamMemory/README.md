@@ -1,20 +1,21 @@
-# `codexqdrant-teamMemory`
+# Qdrant Team Memory for Codex
 
-Self-contained Qdrant-backed **persistent team memory**, **AST code symbol search**, **Codex lifecycle hooks** (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`), and a **Live Session Telemetry & Config Web UI**.
-
-Zero external Python/FastAPI service is needed — only **Node.js ≥ 20** and a running **Qdrant** instance.
-
-```text
-Codex CLI / Desktop (MCP + hooks.json + skills) ──▶ codexqdrant-teamMemory
-                                                          │
-                                                          ├──▶ Qdrant REST API (:6333)
-                                                          ├──▶ Embedder (auto: Ollama bge-m3 → OpenAI → built-in)
-                                                          └──▶ Live Web Dashboard (http://127.0.0.1:8769)
-```
-
----
+Search indexed project code and recall saved memories in Codex. The plugin runs on Node.js and uses your Qdrant instance for storage.
 
 ## Installation
+
+[Download the release archive](https://github.com/pouyaSamie/Qdrant-Team-Memory/releases/latest) or build the plugin from source. [English guide](INSTALL_EN.md) · [راهنمای فارسی](INSTALL_FA.md)
+
+### Marketplace catalog
+
+```sh
+codex plugin marketplace add pouyaSamie/Qdrant-Team-Memory
+codex plugin add codexqdrant-teammemory@qdrant-team-memory
+```
+
+Reopen Codex. To remove this installation, run `codex plugin remove codexqdrant-teammemory@qdrant-team-memory`.
+
+### Archive installer
 
 1. Extract the archive and run the installer:
 
@@ -26,7 +27,7 @@ Codex CLI / Desktop (MCP + hooks.json + skills) ──▶ codexqdrant-teamMemory
 
 2. Quit and reopen **Codex Desktop** / **Codex CLI** (`codexqdrant-teamMemory` appears under **Customize -> Plugins -> Installed** and **Personal** via the local `local-qdrant-plugins` marketplace).
 
-### What `./install.sh` Configures Safely
+### What the archive installer changes
 - Creates a local Codex Marketplace (`$CODEX_HOME/marketplaces/local-qdrant-plugins/`) and installs `codexqdrant-teammemory@local-qdrant-plugins` via `codex plugin marketplace add` + `codex plugin add` (backing up `config.toml` to `config.toml.bak-codexqdrant` first, with automatic standalone MCP+skills fallback if `codex` CLI is unavailable).
 - Installs stable hook scripts to `$CODEX_HOME/plugins/codexqdrant-teamMemory/` and merges the 4 hook definitions into `$CODEX_HOME/hooks.json` without overwriting your existing hooks.
 - Appends a marked rules block to `$CODEX_HOME/AGENTS.md`.
@@ -36,19 +37,20 @@ Codex CLI / Desktop (MCP + hooks.json + skills) ──▶ codexqdrant-teamMemory
 
 ---
 
-## Open the Live Dashboard & Configure Qdrant
+## Configure Qdrant
 
 When Codex starts the `codexqdrant_teammemory` MCP server, the **Live Session & Configuration Dashboard** starts automatically at:
 
 - **`http://127.0.0.1:8769`**
 
-Or run it standalone anytime:
+If you used the archive installer, you can run the dashboard manually:
 
 ```sh
 node ~/.codex/plugins/codexqdrant-teamMemory/bin/config-ui.mjs
 ```
 
-### Quick Setup Steps
+### Quick setup
+
 1. Open `http://127.0.0.1:8769` → click **`Configuration`**.
 2. Set **Qdrant URL** (default `http://127.0.0.1:6333`) and optional **Qdrant API Key**.
 3. Click **Test Connection** → **Save Configuration**.
@@ -57,7 +59,7 @@ node ~/.codex/plugins/codexqdrant-teamMemory/bin/config-ui.mjs
 
 ---
 
-## Live Session Dashboard & Charts
+## Live session dashboard
 
 Switch to **`Live Session`** (`5s` auto-refresh) to monitor your Codex threads in real time:
 
@@ -75,7 +77,7 @@ Switch to **`Live Session`** (`5s` auto-refresh) to monitor your Codex threads i
 - `search_memory` / `save_memory` (`decision`, `gotcha`, `rejected_approach`, `handoff`, `architecture`)
 - `configure_team_memory`
 
-### Codex Hooks (`~/.codex/hooks.json`)
+### Codex hooks
 | Event | Behavior |
 |---|---|
 | `SessionStart` | Injects `[team-memory]` brief via `hookSpecificOutput.additionalContext` + spawns detached repo indexer |
@@ -88,4 +90,4 @@ Switch to **`Live Session`** (`5s` auto-refresh) to monitor your Codex threads i
 ## Troubleshooting
 
 - **Hooks not firing in Codex:** Check `codex features list | grep hooks` (`hooks` must be `true`, default in modern Codex CLI) and confirm `~/.codex/hooks.json` contains the `codexqdrant-teamMemory` entries.
-- **Uninstalling completely:** Run `~/.codex/plugins/codexqdrant-teamMemory/uninstall.sh` — it cleanly removes only `codexqdrant-teamMemory` entries while preserving your `config.toml`, other `hooks.json` entries, and `AGENTS.md` content.
+- **Uninstalling the archive installation:** Run `~/.codex/plugins/codexqdrant-teamMemory/uninstall.sh` — it cleanly removes only `codexqdrant-teamMemory` entries while preserving your `config.toml`, other `hooks.json` entries, and `AGENTS.md` content.

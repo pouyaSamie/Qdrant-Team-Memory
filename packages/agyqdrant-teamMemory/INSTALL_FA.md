@@ -1,5 +1,7 @@
 # راهنمای نصب و استفاده — `agyqdrant-teamMemory`
 
+[دانلود بسته‌های انتشار](https://github.com/pouyaSamie/Qdrant-Team-Memory/releases/latest) · [English](INSTALL_EN.md)
+
 افزونه مستقل **حافظه تیمی پایدار**، **جستجوی معنایی کد با AST**، **هوک‌های کاهش مصرف توکن** و **داشبورد وب تنظیمات و وضعیت زنده** روی **Qdrant** برای **Antigravity** — بدون نیاز به سرور پایتون.
 
 ---

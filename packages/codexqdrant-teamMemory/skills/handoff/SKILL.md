@@ -15,4 +15,4 @@ When finishing a phase, hitting high turn counts, or pausing work:
    - `repo_path`: active workspace root
    - `kind`: `"handoff"`
    - `content`: the 1–3 sentence summary
-3. Recommend starting a fresh Codex thread for the next phase so `SessionStart` injects this handoff cleanly.
+3. Use the saved handoff when resuming work in another session.

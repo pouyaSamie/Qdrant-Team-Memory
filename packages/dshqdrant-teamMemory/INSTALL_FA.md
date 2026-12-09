@@ -1,5 +1,7 @@
 # راهنمای نصب و استفاده — `dshqdrant-teamMemory`
 
+[دانلود بسته‌های انتشار](https://github.com/pouyaSamie/Qdrant-Team-Memory/releases/latest) · [English](INSTALL_EN.md)
+
 افزونه مستقل **حافظه تیمی پایدار (Persistent Team Memory)**، **جستجوی معنایی کد با AST**، **گارد صرفه‌جویی توکن** و **داشبورد زنده** روی **Qdrant** برای **DeepSeek Harness** — بدون نیاز به سرور پایتون.
 
 ---
@@ -26,7 +28,7 @@
    - **اگر از `dsh web` یا خط فرمان استفاده می‌کنید:**
 
      ```sh
-     dsh plugin --profile web add ./dshqdrant-teamMemory-0.1.0.tgz
+     dsh plugin --profile web add "$PWD/dshqdrant-teamMemory-0.1.0.tgz"
      ```
 
      *(اگر پروفایل دیگری استفاده می‌کنید، به جای `web` نام پروفایل خود را بگذارید.)*

@@ -15,4 +15,4 @@ When finishing a phase, reaching high step counts, or pausing work:
    - `repo_path`: active workspace root
    - `kind`: `"handoff"`
    - `content`: the 1–3 sentence summary
-3. Recommend starting a fresh chat for the next phase so `SessionStart` injects this handoff cleanly without bloated history.
+3. Use the saved handoff when resuming work in another session.

@@ -1,19 +1,10 @@
-# `dshqdrant-teamMemory`
+# Qdrant Team Memory for DeepSeek Harness
 
-Self-contained Qdrant-backed **persistent team memory**, **AST code symbol search**, **token-saving read guard**, and **Live Session Telemetry UI** for DeepSeek Harness.
-
-Zero external Python/FastAPI service is needed — only **Node.js ≥ 20** and a running **Qdrant** instance.
-
-```text
-DeepSeek Harness Session ──▶ dshqdrant-teamMemory (tools + guards + post-edit hooks)
-                                   │
-                                   ├──▶ Qdrant REST API (:6333) [code_chunks & team_memories]
-                                   └──▶ Embedder (auto: Ollama bge-m3 → OpenAI-compat → built-in)
-```
-
----
+Search indexed project code and recall saved memories in DeepSeek Harness. The plugin runs on Node.js and uses your Qdrant instance for storage.
 
 ## Installation
+
+[Download the release archive](https://github.com/pouyaSamie/Qdrant-Team-Memory/releases/latest) or build the plugin from source. [English guide](https://github.com/pouyaSamie/Qdrant-Team-Memory/blob/main/packages/dshqdrant-teamMemory/INSTALL_EN.md) · [راهنمای فارسی](https://github.com/pouyaSamie/Qdrant-Team-Memory/blob/main/packages/dshqdrant-teamMemory/INSTALL_FA.md)
 
 - **Command line (`dsh web`):** Run this command, then restart `dsh web`:
 
@@ -39,7 +30,7 @@ DeepSeek Harness Session ──▶ dshqdrant-teamMemory (tools + guards + post-e
 
 ---
 
-## First-Time Configuration (2 Minutes)
+## First-time configuration
 
 1. Open the **`Configuration`** tab.
 2. Set **Qdrant URL** (default `http://127.0.0.1:6333`) and optional **Qdrant API Key**.
@@ -53,7 +44,7 @@ DeepSeek Harness Session ──▶ dshqdrant-teamMemory (tools + guards + post-e
 
 ---
 
-## Live Session Dashboard & Charts
+## Live session dashboard
 
 The **Live Session** tab auto-refreshes every **5 seconds** and tracks telemetry across all sessions (`~/.cache/qdrant-team-memory/telemetry.jsonl`):
 

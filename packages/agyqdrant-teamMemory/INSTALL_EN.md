@@ -1,8 +1,6 @@
-# `agyqdrant-teamMemory` — Installation & Quick-Start Guide
+# Install Qdrant Team Memory for Antigravity
 
-Self-contained Qdrant-backed **persistent team memory**, **AST code symbol search**, **lifecycle token-saving hooks**, and a **Live Session Telemetry & Config Web UI** for **Antigravity**. Zero external Python server needed.
-
----
+[Release downloads](https://github.com/pouyaSamie/Qdrant-Team-Memory/releases/latest) · [راهنمای فارسی](INSTALL_FA.md)
 
 ## 1. Prerequisites
 
@@ -14,7 +12,7 @@ Self-contained Qdrant-backed **persistent team memory**, **AST code symbol searc
 
 ## 2. Installation
 
-1. Extract this zip archive and run the installer:
+1. Extract the ZIP from GitHub Releases and run the installer:
 
    ```sh
    unzip agyqdrant-teamMemory-0.1.0.zip
@@ -55,7 +53,7 @@ All 3 plugins (`agyqdrant-teamMemory`, `codexqdrant-teamMemory`, `dshqdrant-team
 ## 4. Live Session Dashboard, Hooks & Skills
 
 - **`Live Session` Tab (`5s` auto-refresh):** Shows **Token Savings Spotlight** (scoped + all-time tokens saved, full-file reads avoided, estimated cost avoided, per-platform split, stacked bar), KPI cards, Donut & 12-bucket Timeline charts, Repository Footprint, and Event Stream Inspector.
-- **Included Hooks (`hooks.json`):** `SessionStart` (context brief + background indexer), `PreInvocation` (AST code hints + 25-turn handoff reminder), `PreToolUse` on `read_file` (blocks duplicate/oversized reads with AST skeleton) & `run_command` (`rtk` rewrite if `rtk` is installed), and `PostToolUse` (incremental re-index on edit/write).
+- **Included Hooks (`hooks.json`):** `SessionStart` (context brief + background indexer), `PreInvocation` (AST code hints + handoff reminders), `PreToolUse` on `read_file` (blocks duplicate/oversized reads with AST skeleton) & `run_command` (`rtk` rewrite if `rtk` is installed), and `PostToolUse` (incremental re-index on edit/write).
 - **Skills:** `/configure` and `/handoff`.
 
 ---

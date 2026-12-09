@@ -1,0 +1,60 @@
+name: Publish plugin archives
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify release version
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync } from 'node:fs';
+
+          const tag = process.env.GITHUB_REF_NAME;
+          for (const file of [
+            'packages/agyqdrant-teamMemory/plugin.json',
+            'packages/codexqdrant-teamMemory/.codex-plugin/plugin.json',
+            'packages/dshqdrant-teamMemory/package.json',
+          ]) {
+            const { version } = JSON.parse(readFileSync(file, 'utf8'));
+            if (!version || tag !== `v${version}`) {
+              throw new Error(`${file} declares ${version}, but the release tag is ${tag}`);
+            }
+          }
+          JS
+      - name: Test and package
+        run: |
+          node scripts/sync-and-pack.mjs --check
+          node --test tests/suite.test.mjs packages/shared-core/test.mjs
+          node scripts/sync-and-pack.mjs --archives
+          (cd dist && sha256sum -- *.tar.gz *.tgz *.zip > SHA256SUMS)
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.tgz dist/*.zip dist/SHA256SUMS \
+            --verify-tag --title "Qdrant Team Memory $GITHUB_REF_NAME" --notes-file - <<'EOF_NOTES'
+          Installable Qdrant Team Memory packages for Codex, Antigravity, and DeepSeek Harness.
+
+          - **Codex and Antigravity** — download the matching `.tar.gz` or `.zip` file, extract it, and run the included installer.
+          - **DeepSeek Harness** — download the `.tgz` plugin package, or use the ZIP that also includes the English and Persian installation guides.
+          - **SHA256SUMS** — contains the checksums for all six archives.
+
+          [Installation instructions](https://github.com/pouyaSamie/Qdrant-Team-Memory/blob/main/dist/README.md)
+          EOF_NOTES

@@ -1,20 +1,10 @@
-# `agyqdrant-teamMemory`
+# Qdrant Team Memory for Antigravity
 
-Self-contained Qdrant-backed **persistent team memory**, **AST code symbol search**, **token-saving Antigravity lifecycle hooks**, and a **Live Session Telemetry & Config Web UI**.
-
-Zero external Python/FastAPI server is needed — only **Node.js ≥ 20** and a running **Qdrant** instance.
-
-```text
-Antigravity (MCP + 5 Lifecycle Hooks) ──▶ agyqdrant-teamMemory
-                                              │
-                                              ├──▶ Qdrant REST API (:6333)
-                                              ├──▶ Embedder (auto: Ollama bge-m3 → OpenAI → built-in)
-                                              └──▶ Live Web Dashboard (http://127.0.0.1:8769)
-```
-
----
+Search indexed project code and recall saved memories in Antigravity. The plugin runs on Node.js and uses your Qdrant instance for storage.
 
 ## Installation
+
+[Download the release archive](https://github.com/pouyaSamie/Qdrant-Team-Memory/releases/latest) or build the plugin from source. [English guide](INSTALL_EN.md) · [راهنمای فارسی](INSTALL_FA.md)
 
 1. Extract the archive and run the installer:
 
@@ -30,7 +20,7 @@ Antigravity (MCP + 5 Lifecycle Hooks) ──▶ agyqdrant-teamMemory
 
 ---
 
-## Open the Live Dashboard & Configure Qdrant
+## Configure Qdrant
 
 Once Antigravity loads the MCP server, the **Live Session & Configuration Dashboard** starts automatically at:
 
@@ -42,7 +32,8 @@ You can also launch it manually anytime in any terminal:
 node ~/.gemini/config/plugins/agyqdrant-teamMemory/bin/config-ui.mjs
 ```
 
-### Quick Setup Steps
+### Quick setup
+
 1. Open `http://127.0.0.1:8769` → click **`Configuration`**.
 2. Enter your **Qdrant URL** (default `http://127.0.0.1:6333`) and optional **Qdrant API Key**.
 3. Click **Test Connection** → **Save Configuration**.
@@ -51,9 +42,9 @@ node ~/.gemini/config/plugins/agyqdrant-teamMemory/bin/config-ui.mjs
 
 ---
 
-## Live Session Dashboard & Charts
+## Live session dashboard
 
-The **`Live Session`** tab (auto-refreshes every 5s) gives full visibility into how much context and time the plugin saves:
+The **`Live Session`** tab (auto-refreshes every 5s) shows estimated token savings and recent indexing activity:
 
 - **Session Switcher:** Filter across all sessions or drill into an individual conversation (`AGY`, `DSH`, `Codex` badges + active status dot).
 - **KPI Strip:** Est. Tokens Saved, Guards & Rewrites, Memories & Searches, Avg Qdrant Latency (ms).
@@ -79,7 +70,7 @@ The **`Live Session`** tab (auto-refreshes every 5s) gives full visibility into 
 |---|---|
 | `SessionStart` | Injects `[team-memory]` brief + queues detached incremental repo index |
 | `PreInvocation` | Injects AST symbol hints (`score >= 0.48`), post-compaction memory recall, and step 180/350 handoff nudge |
-| `PreToolUse` (`read_file`) | Blocks unchanged duplicate reads (12-step window) & first unbounded `>400`-line read with inline outline |
+| `PreToolUse` (`read_file`, `view_file`) | Blocks unchanged duplicate reads (12-step window) & first unbounded `>400`-line read with inline outline |
 | `PreToolUse` (`run_command`) | Optional `rtk` output compression for read-only/test commands (auto-skips if `rtk` is absent) |
 | `PostToolUse` | Spawns detached incremental file re-indexing after edits on allowlisted paths |
 
@@ -89,6 +80,6 @@ The **`Live Session`** tab (auto-refreshes every 5s) gives full visibility into 
 
 ## Troubleshooting
 
-- **Plugin page shows old/missing UI:** Ensure you ran `./install.sh` (which copies files directly rather than symlinking) and reloaded Antigravity.
-- **Port `8769` already in use:** That means another running session already hosts the Config Web UI at `http://127.0.0.1:8769` — open that URL directly, or change `configUiPort` in `~/.config/qdrant-team-memory/config.json`.
+- **Plugin page is missing or outdated:** Reopen Antigravity and confirm the plugin is enabled.
+- **Port `8769` already in use:** If another harness is serving the Team Memory dashboard, open that dashboard. Otherwise, set a different `configUiPort` in `~/.config/qdrant-team-memory/config.json` and restart the dashboard.
 - **Unload Ollama VRAM:** Click **Free Ollama VRAM** in the top bar of the Web UI.
