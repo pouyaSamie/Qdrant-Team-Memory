@@ -62,6 +62,18 @@ bash install.sh
 
 The ZIP contains the same plugin files. Restart PI-Desktop after installation. [PI-Desktop setup and uninstall guide](../packages/pidesktopqdrant-teamMemory/README.md)
 
+## T3 Code
+
+Download `t3codeqdrant-teamMemory-0.3.1.tar.gz` and run:
+
+```sh
+tar -xzf t3codeqdrant-teamMemory-0.3.1.tar.gz
+cd t3codeqdrant-teamMemory
+bash install.sh
+```
+
+The ZIP contains the same plugin files. Restart T3 Code after installation. [T3 Code setup and uninstall guide](../packages/t3codeqdrant-teamMemory/README.md)
+
 ## DeepSeek Harness
 
 Download `dshqdrant-teamMemory-0.3.1.tgz` and run:

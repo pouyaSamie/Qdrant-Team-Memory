@@ -6,7 +6,7 @@
 [![Node.js 20+](https://img.shields.io/badge/node-%3E%3D20-brightgreen)](https://nodejs.org/)
 [![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-blue)](LICENSE)
 
-Shared persistent memory, semantic code search, local JS/TS call-graph exploration, and token-saving guards for **Codex**, **Antigravity**, **OpenCode**, **ZCode**, **PI-Desktop**, and **DeepSeek Harness**—all backed by **Qdrant**.
+Shared persistent memory, semantic code search, local JS/TS call-graph exploration, and token-saving guards for **Codex**, **Antigravity**, **OpenCode**, **ZCode**, **PI-Desktop**, **T3 Code**, and **DeepSeek Harness**—all backed by **Qdrant**.
 
 [Features](#features) · [Quick Start](#quick-start) · [Tools](#available-tools) · [Code Graph](#local-jsts-call-graph) · [Dashboard](#dashboard--telemetry) · [Privacy](#privacy--data-handling) · [Releases](https://github.com/pouyaSamie/Qdrant-Team-Memory/releases/latest) · [License](#license)
 
@@ -33,7 +33,8 @@ flowchart LR
         A3["OpenCode"]
         A4["ZCode"]
         A5["PI-Desktop"]
-        A6["DeepSeek Harness"]
+        A6["T3 Code"]
+        A7["DeepSeek Harness"]
     end
 
     subgraph Local["Local Plugin Layer"]
@@ -93,6 +94,7 @@ Choose the plugin for your assistant. The Bash installers copy plugin files into
 | **OpenCode** | [Release archive](dist/README.md) | `bash packages/opencodeqdrant-teamMemory/install.sh` | [README](packages/opencodeqdrant-teamMemory/README.md) |
 | **ZCode** | [Release archive](dist/README.md) | `bash packages/zcodeqdrant-teamMemory/install.sh` | [README](packages/zcodeqdrant-teamMemory/README.md) |
 | **PI-Desktop** | [Release archive](dist/README.md) | `bash packages/pidesktopqdrant-teamMemory/install.sh` | [README](packages/pidesktopqdrant-teamMemory/README.md) |
+| **T3 Code** | [Release archive](dist/README.md) | `bash packages/t3codeqdrant-teamMemory/install.sh` | [README](packages/t3codeqdrant-teamMemory/README.md) |
 | **DeepSeek Harness** | [npm](https://www.npmjs.com/package/dshqdrant-teammemory) or [Release `.tgz`](dist/README.md) | `node scripts/sync-and-pack.mjs` (see guide) | [README](packages/dshqdrant-teamMemory/README.md) · [EN](packages/dshqdrant-teamMemory/INSTALL_EN.md) · [FA](packages/dshqdrant-teamMemory/INSTALL_FA.md) |
 
 **Codex Marketplace** (install directly from GitHub):
