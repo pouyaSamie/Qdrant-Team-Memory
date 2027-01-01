@@ -13,6 +13,7 @@ const AGY_ROOT = path.join(ROOT, "packages", "agyqdrant-teamMemory");
 const CODEX_ROOT = path.join(ROOT, "packages", "codexqdrant-teamMemory");
 const OPENCODE_ROOT = path.join(ROOT, "packages", "opencodeqdrant-teamMemory");
 const ZCODE_ROOT = path.join(ROOT, "packages", "zcodeqdrant-teamMemory");
+const PIDESKTOP_ROOT = path.join(ROOT, "packages", "pidesktopqdrant-teamMemory");
 const DSH_SRC = path.join(ROOT, "packages", "dshqdrant-teamMemory");
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "coderag-suite-"));
@@ -1964,5 +1965,200 @@ describe("Hooks, Telemetry, MCP & DSH Plugin", () => {
     assert.equal(admittedRequest.method, "GET");
     assert.equal(admittedRequest.transport, "http");
     assert.ok(admittedRequest.signal instanceof AbortSignal);
+  });
+
+  it("supports PI-Desktop MCP, extension hooks, install/uninstall, and dashboard pidesktop badge", async () => {
+    const manifest = JSON.parse(fs.readFileSync(path.join(PIDESKTOP_ROOT, "manifest.json"), "utf8"));
+    assert.equal(manifest.schemaVersion, 1);
+    assert.equal(manifest.id, "local.qdrant-team-memory");
+    assert.deepEqual(manifest.contributes.agentExtensions, ["src/extension.js"]);
+    assert.equal(manifest.contributes.mcpServers[0].transport, "stdio");
+    assert.equal(manifest.contributes.mcpServers[0].command, "node");
+    const skillBasenames = new Set(manifest.contributes.skills.map((s) => path.basename(s).toLowerCase()));
+    assert.equal(skillBasenames.size, manifest.contributes.skills.length, "PI-Desktop skills must have unique filenames");
+    for (const relSkill of manifest.contributes.skills) {
+      const skillBody = fs.readFileSync(path.join(PIDESKTOP_ROOT, relSkill), "utf8");
+      const desc = skillBody.match(/^description:\s*(.+)$/m)?.[1] || "";
+      assert.ok(desc.length > 0 && desc.length <= 240, `${relSkill} description must be <= 240 chars`);
+    }
+
+    // 1. MCP stdio server
+    const req1 = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" });
+    const req2 = JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+    const req3 = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "configure_team_memory", arguments: { scope: "global", rtk_enabled: true } },
+    });
+    const mcp = spawnSync(process.execPath, [path.join(PIDESKTOP_ROOT, "bin", "mcp-server.mjs")], {
+      input: `${req1}\n${req2}\n${req3}\n`,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PIDESKTOP_TM_NO_UI_SERVER: "1",
+        QDRANT_TEAM_MEMORY_CONFIG_DIR: CFG_DIR,
+        QDRANT_TEAM_MEMORY_CACHE_DIR: CACHE_DIR,
+      },
+    });
+    assert.equal(mcp.status, 0, mcp.stderr);
+    const msgs = mcp.stdout.trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(msgs.length, 3);
+    assert.equal(msgs[0].result.serverInfo.name, "pidesktopqdrant-teammemory");
+    assert.equal(msgs[1].result.tools.length, 8);
+    assert.ok(msgs[1].result.tools.some((t) => t.name === "explore_code"));
+    const cfgRes = JSON.parse(msgs[2].result.content[0].text);
+    assert.equal(cfgRes.scope, "global");
+
+    // 2. Trusted agent extension hooks (before_agent_start, tool_call, tool_result, session_compact)
+    const { default: piExt } = await import(path.join(PIDESKTOP_ROOT, "src", "extension.js"));
+    const handlers = new Map();
+    piExt({
+      on(name, fn) {
+        handlers.set(name, fn);
+      },
+    });
+    assert.ok(handlers.has("before_agent_start"));
+    assert.ok(handlers.has("tool_call"));
+    assert.ok(handlers.has("tool_result"));
+    assert.ok(handlers.has("session_compact"));
+
+    const piRepo = path.join(TMP, "pi-repo");
+    fs.mkdirSync(piRepo, { recursive: true });
+    addPolicyRule(piRepo, false);
+    const bigFile = path.join(piRepo, "big_pi.js");
+    fs.writeFileSync(
+      bigFile,
+      Array.from({ length: 440 }, (_, i) => `export function piFn${i}() { return ${i}; }`).join("\n"),
+      "utf8"
+    );
+    const smallFile = path.join(piRepo, "small_pi.js");
+    fs.writeFileSync(smallFile, "export function ok() { return 1; }\n", "utf8");
+    const shotFile = path.join(piRepo, "screen.png");
+    fs.writeFileSync(shotFile, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+    const ctx = { sessionId: "pi-sess-1", cwd: piRepo };
+    const savedCfg = loadConfig();
+    try {
+      saveConfig({
+        hooks: { postEditIndex: false, readGuard: true, bashReadGuard: true, rtkRewrite: true, sessionBrief: true, codeHints: true },
+        rules: { enabled: true, largeFileBlock: true, largeFileMaxLines: 400, duplicateReadBlock: true, noBackgroundPolling: true, isolateVisualAudits: true },
+      });
+
+      // Slash command skipped
+      const slashRes = await handlers.get("before_agent_start")({ prompt: "/help", systemPrompt: "BASE" }, ctx);
+      assert.equal(slashRes, undefined);
+
+      // First turn injects token-efficiency rules onto existing systemPrompt
+      const startRes = await handlers.get("before_agent_start")(
+        { prompt: "Inspect big_pi.js", systemPrompt: "BASE PROMPT" },
+        ctx
+      );
+      assert.ok(startRes?.systemPrompt.startsWith("BASE PROMPT\n\n"));
+      assert.match(startRes.systemPrompt, /\[team-memory token-efficiency rules\]/);
+
+      // Large unbounded Read blocked once with skeleton, retry allowed
+      const bigBlock = handlers.get("tool_call")({ toolName: "Read", input: { path: "big_pi.js" } }, ctx);
+      assert.equal(bigBlock?.block, true);
+      assert.match(bigBlock.reason, /Large unbounded read.*piFn0/s);
+      const bigRetry = handlers.get("tool_call")({ toolName: "Read", input: { path: "big_pi.js" } }, ctx);
+      assert.equal(bigRetry, undefined);
+
+      // Duplicate unchanged Read blocked on second call
+      const small1 = handlers.get("tool_call")({ toolName: "Read", input: { path: "small_pi.js" } }, ctx);
+      assert.equal(small1, undefined);
+      const small2 = handlers.get("tool_call")({ toolName: "Read", input: { path: "small_pi.js" } }, ctx);
+      assert.equal(small2?.block, true);
+      assert.match(small2.reason, /duplicate unchanged read/i);
+
+      // Bash file-dump guard blocks cat of already-read unchanged file
+      const bash1 = handlers.get("tool_call")({ toolName: "Bash", input: { command: "cat small_pi.js" } }, ctx);
+      assert.equal(bash1, undefined);
+      const bash2 = handlers.get("tool_call")({ toolName: "Bash", input: { command: "cat small_pi.js" } }, ctx);
+      assert.equal(bash2?.block, true);
+      assert.match(bash2.reason, /duplicate unchanged read/i);
+
+      // Visual audit guard warns once on image read, allows retry
+      const img1 = handlers.get("tool_call")({ toolName: "Read", input: { path: "screen.png" } }, ctx);
+      assert.equal(img1?.block, true);
+      assert.match(img1.reason, /Visual audit isolation/);
+      const img2 = handlers.get("tool_call")({ toolName: "Read", input: { path: "screen.png" } }, ctx);
+      assert.equal(img2, undefined);
+
+      // tool_result compresses noisy Bash output
+      const noisy = Array.from({ length: 120 }, (_, i) => `PASS tests/spec-${i}.test.js (${i}ms)`).join("\n");
+      const compressed = await handlers.get("tool_result")(
+        {
+          toolName: "Bash",
+          input: { command: "npm test" },
+          content: [{ type: "text", text: noisy }],
+          isError: false,
+        },
+        ctx
+      );
+      assert.ok(Array.isArray(compressed?.content));
+      assert.ok(compressed.content[0].text.length < noisy.length);
+
+      // session_compact resets efficiencyRulesSent so rules inject again
+      handlers.get("session_compact")({}, ctx);
+      const afterCompact = await handlers.get("before_agent_start")(
+        { prompt: "After compact check", systemPrompt: "BASE2" },
+        ctx
+      );
+      assert.match(afterCompact?.systemPrompt || "", /\[team-memory token-efficiency rules\]/);
+    } finally {
+      saveConfig(savedCfg);
+    }
+
+    // 3. Installer & uninstaller roundtrip preserving existing registry & AGENTS.md
+    const piHome = path.join(TMP, "pi-desktop-home");
+    const piAgentDir = path.join(TMP, "pi-agent-home");
+    fs.mkdirSync(path.join(piHome, "plugins"), { recursive: true });
+    fs.mkdirSync(piAgentDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(piHome, "plugins", "registry.json"),
+      JSON.stringify([{ id: "existing.plugin", name: "Existing", version: "1.0.0", enabled: true }], null, 2),
+      "utf8"
+    );
+    fs.writeFileSync(path.join(piAgentDir, "AGENTS.md"), "# User Rules\nKeep me.\n", "utf8");
+
+    const env = {
+      ...process.env,
+      PI_DESKTOP_HOME: piHome,
+      PI_AGENT_DIR: piAgentDir,
+      PIDESKTOP_TM_NO_UI_SERVER: "1",
+      QDRANT_TEAM_MEMORY_CONFIG_DIR: CFG_DIR,
+      QDRANT_TEAM_MEMORY_CACHE_DIR: CACHE_DIR,
+    };
+    const inst = spawnSync("bash", [path.join(PIDESKTOP_ROOT, "install.sh")], { encoding: "utf8", env });
+    assert.equal(inst.status, 0, inst.stderr);
+
+    const regAfter = JSON.parse(fs.readFileSync(path.join(piHome, "plugins", "registry.json"), "utf8"));
+    assert.equal(regAfter.length, 2);
+    assert.ok(regAfter.some((p) => p.id === "existing.plugin"));
+    const tmEntry = regAfter.find((p) => p.id === "local.qdrant-team-memory");
+    assert.ok(tmEntry);
+    assert.equal(tmEntry.enabled, true);
+    assert.deepEqual(tmEntry.capabilities, ["agentExtension", "skills", "mcp"]);
+    assert.ok(fs.existsSync(path.join(tmEntry.path, "src", "extension.js")));
+    assert.ok(fs.existsSync(path.join(piAgentDir, "skills", "qdrant-team-memory-explore", "SKILL.md")));
+    const agentsAfter = fs.readFileSync(path.join(piAgentDir, "AGENTS.md"), "utf8");
+    assert.ok(agentsAfter.includes("Keep me."));
+    assert.ok(agentsAfter.includes("<!-- qdrant-team-memory:start -->"));
+
+    const uninst = spawnSync("bash", [path.join(PIDESKTOP_ROOT, "uninstall.sh")], { encoding: "utf8", env });
+    assert.equal(uninst.status, 0, uninst.stderr);
+    const regUn = JSON.parse(fs.readFileSync(path.join(piHome, "plugins", "registry.json"), "utf8"));
+    assert.deepEqual(regUn.map((p) => p.id), ["existing.plugin"]);
+    assert.equal(fs.existsSync(path.join(piHome, "plugins", "installed", "local.qdrant-team-memory")), false);
+    assert.equal(fs.existsSync(path.join(piAgentDir, "skills", "qdrant-team-memory-explore")), false);
+    const agentsUn = fs.readFileSync(path.join(piAgentDir, "AGENTS.md"), "utf8");
+    assert.ok(agentsUn.includes("Keep me."));
+    assert.equal(agentsUn.includes("<!-- qdrant-team-memory:start -->"), false);
+
+    // 4. Dashboard HTML includes pidesktop badge & dropdown option
+    const html = fs.readFileSync(path.join(ROOT, "packages", "shared-core", "config-ui-html.js"), "utf8");
+    assert.match(html, /\.pbadge\.pidesktop\b/);
+    assert.match(html, /\['pidesktop',\s*'PI-Desktop'\]/);
   });
 });

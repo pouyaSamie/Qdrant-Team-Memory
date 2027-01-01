@@ -21,7 +21,7 @@ function fingerprint(entry) {
 export function registerRuntime(platform, url, definitions) {
   try {
     const entry = fileURLToPath(url);
-    const manifest = {antigravity:"plugin.json",codex:".codex-plugin/plugin.json",zcode:".zcode-plugin/plugin.json"}[platform] || "package.json";
+    const manifest = {antigravity:"plugin.json",codex:".codex-plugin/plugin.json",zcode:".zcode-plugin/plugin.json",pidesktop:"manifest.json"}[platform] || "package.json";
     const version = JSON.parse(fs.readFileSync(path.join(rootOf(entry),manifest),"utf8")).version;
     const tools = definitions.map(t => t.name);
     const record = { platform, tools, version, entry, hash: fingerprint(entry), pid: process.pid,

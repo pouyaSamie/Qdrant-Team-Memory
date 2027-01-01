@@ -50,6 +50,18 @@ bash install.sh
 
 The ZIP contains the same plugin files. Reopen ZCode after installation. [ZCode setup and uninstall guide](../packages/zcodeqdrant-teamMemory/README.md)
 
+## PI-Desktop
+
+Download `pidesktopqdrant-teamMemory-0.3.1.tar.gz` and run:
+
+```sh
+tar -xzf pidesktopqdrant-teamMemory-0.3.1.tar.gz
+cd pidesktopqdrant-teamMemory
+bash install.sh
+```
+
+The ZIP contains the same plugin files. Restart PI-Desktop after installation. [PI-Desktop setup and uninstall guide](../packages/pidesktopqdrant-teamMemory/README.md)
+
 ## DeepSeek Harness
 
 Download `dshqdrant-teamMemory-0.3.1.tgz` and run:
