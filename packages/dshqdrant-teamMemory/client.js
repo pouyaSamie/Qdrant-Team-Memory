@@ -508,6 +508,36 @@ dialog.dqtm-modal::backdrop { background: rgba(0,0,0,0.52); backdrop-filter: blu
                     })
                   )
                 )
+              ),
+              h(
+                'div',
+                { style: { padding: '10px 12px', borderRadius: '8px', background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.06)' } },
+                h('div', { className: 'dqtm-muted', style: { fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '8px' } }, 'Token-Efficiency Rules'),
+                h(
+                  'div',
+                  { className: 'dqtm-row', style: { gap: '14px' } },
+                  [
+                    ['noBackgroundPolling', 'No background log-polling'],
+                    ['isolateVisualAudits', 'Isolate screenshots & visual audits'],
+                  ].map(([k, lbl]) =>
+                    h(
+                      'label',
+                      { key: k, className: 'dqtm-chk' },
+                      h('input', {
+                        type: 'checkbox',
+                        checked: rl[k] !== false,
+                        onChange: (e) => onChange({ ...form, rules: { ...rl, [k]: e.target.checked } }),
+                      }),
+                      lbl,
+                      sessBadge('rules', k)
+                    )
+                  )
+                ),
+                h(
+                  'p',
+                  { className: 'dqtm-muted', style: { margin: '6px 0 0', fontSize: '12px' } },
+                  'Optional per-harness constraints injected once per session: enforce synchronous test/build runs without polling loops, and keep screenshots out of the main coding thread (with a warn-once guard on direct image reads).'
+                )
               )
             ),
         h(

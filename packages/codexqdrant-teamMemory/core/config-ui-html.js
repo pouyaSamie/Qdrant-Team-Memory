@@ -725,7 +725,7 @@ function renderPanel() {
     const maxChunks = Math.max(1, ...repos.map(r => r.code_chunks || 0));
     const maxOp = Math.max(1, ...(tel.opStats || []).map(o => o.count || 0));
     const filteredEvents = (tel.recentEvents || []).filter(ev => {
-      if (state.evFilter === 'guards') return ev.event.startsWith('read_guard') || ev.event.startsWith('bash_read_guard') || ev.event === 'rtk_rewrite' || ev.event === 'rtk_compress';
+      if (state.evFilter === 'guards') return ev.event.startsWith('read_guard') || ev.event.startsWith('bash_read_guard') || ev.event === 'visual_audit_guard' || ev.event === 'rtk_rewrite' || ev.event === 'rtk_compress';
       if (state.evFilter === 'graph') return ev.event.startsWith('graph_');
       if (state.evFilter === 'search') return ev.event === 'search_code' || ev.event === 'graph_search' || ev.event === 'auto_search_code' || ev.event === 'code_hints' || ev.event === 'get_symbol';
       if (state.evFilter === 'memory') return ev.event.includes('memory') || ev.event === 'session_start' || ev.event === 'get_repo_context';
@@ -914,6 +914,12 @@ function renderPanel() {
       '<label class="chk"><input type="checkbox" id="h-ho"' + (hnOn ? ' checked' : '') + ' onchange="syncRuleUiState()" /> Handoff Nudge</label>' +
       '<label id="r-hns-wrap" class="row" style="gap:6px;opacity:' + (hnOn ? '1' : '0.45') + '"><span class="muted">Interval (steps)</span><input id="r-hns" type="number" min="10" max="5000" style="width:88px"' + (hnOn ? '' : ' disabled') + ' value="' + esc(c.handoffNudgeSteps ?? 120) + '" /></label>' +
       '</div></div>' +
+      '<div style="padding:10px 12px;border-radius:8px;background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.06);margin-bottom:10px">' +
+      '<div class="muted" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:8px">Token-Efficiency Rules</div>' +
+      '<div class="row" style="gap:14px">' +
+      chkBox('r-nbp', 'No background log-polling', rl.noBackgroundPolling !== false) +
+      chkBox('r-iva', 'Isolate screenshots & visual audits', rl.isolateVisualAudits !== false) +
+      '</div><p class="muted" style="margin:6px 0 0;font-size:12px">Optional per-harness constraints injected once per session: enforce synchronous test/build runs without polling loops, and keep screenshots out of the main coding thread (with a warn-once guard on direct image reads).</p></div>' +
       (harness === 'opencode' ? (
         '<div style="padding:10px 12px;border-radius:8px;background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.06)">' +
         '<div class="muted" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:8px">OpenCode Automatic Retrieval</div>' +
@@ -1110,6 +1116,8 @@ async function saveConfig() {
       largeFileMaxLines: Number(document.getElementById('r-lfml').value) || 400,
       duplicateReadBlock: document.getElementById('r-drb').checked,
       duplicateWindowSteps: Number(document.getElementById('r-dws').value) || 48,
+      noBackgroundPolling: Boolean(document.getElementById('r-nbp')?.checked),
+      isolateVisualAudits: Boolean(document.getElementById('r-iva')?.checked),
     };
     const handoffNudgeSteps = Number(document.getElementById('r-hns').value) || 120;
     const hooks = {

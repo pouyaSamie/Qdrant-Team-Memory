@@ -28,6 +28,8 @@ export const DEFAULT_CONFIG = {
     largeFileMaxLines: 400,
     duplicateReadBlock: true,
     duplicateWindowSteps: 48,
+    noBackgroundPolling: true,
+    isolateVisualAudits: true,
   },
   hooks: {
     sessionBrief: true,
@@ -120,7 +122,7 @@ export function normalizeConfig(raw = {}) {
 
   const rawRules = raw.rules && typeof raw.rules === "object" ? raw.rules : {};
   const rules = { ...DEFAULT_CONFIG.rules };
-  for (const bKey of ["enabled", "largeFileBlock", "duplicateReadBlock"]) {
+  for (const bKey of ["enabled", "largeFileBlock", "duplicateReadBlock", "noBackgroundPolling", "isolateVisualAudits"]) {
     if (rawRules[bKey] !== undefined && rawRules[bKey] !== null) {
       rules[bKey] = Boolean(rawRules[bKey]);
     }
@@ -226,7 +228,7 @@ export function saveConfig(partial = {}) {
 
   const partialRules = partial.rules && typeof partial.rules === "object" ? partial.rules : {};
   const nextRules = { ...current.rules };
-  for (const bKey of ["enabled", "largeFileBlock", "duplicateReadBlock"]) {
+  for (const bKey of ["enabled", "largeFileBlock", "duplicateReadBlock", "noBackgroundPolling", "isolateVisualAudits"]) {
     if (bKey in partialRules) {
       nextRules[bKey] = partialRules[bKey] === null ? DEFAULT_CONFIG.rules[bKey] : Boolean(partialRules[bKey]);
     }
@@ -444,6 +446,40 @@ export function getReadGuardPolicy(cfg, { isBash = false } = {}) {
   };
 }
 
+export function getTokenEfficiencyRules(cfg) {
+  if (!areRulesEnabled(cfg)) {
+    return { active: false, noBackgroundPolling: false, isolateVisualAudits: false };
+  }
+  const noBackgroundPolling = Boolean(cfg?.rules?.noBackgroundPolling);
+  const isolateVisualAudits = Boolean(cfg?.rules?.isolateVisualAudits);
+  return {
+    active: noBackgroundPolling || isolateVisualAudits,
+    noBackgroundPolling,
+    isolateVisualAudits,
+  };
+}
+
+export function formatTokenEfficiencyRules(cfg) {
+  const te = getTokenEfficiencyRules(cfg);
+  if (!te.active) return "";
+  const lines = ["[team-memory token-efficiency rules]"];
+  if (te.noBackgroundPolling) {
+    lines.push(
+      "- No background log-polling in the main agent: run builds, typechecks, linters, tests, and Playwright runs synchronously in a single command (or run parallel jobs inside one wrapper script that uses `wait`) and print only a compact pass/fail summary plus short failing snippets on exit. Do not launch background jobs and repeatedly poll `tail`, `cat status`, or `write_stdin`."
+    );
+  }
+  if (te.isolateVisualAudits) {
+    lines.push(
+      "- Isolate screenshot and visual audits: do not call `view_image` or load Playwright screenshots / contact sheets into this coding thread. Delegate visual inspection to a dedicated subagent (or a separate fresh thread) that returns text-only findings with exact file paths, scores, and actionable fixes."
+    );
+  }
+  return lines.join("\n");
+}
+
+export function isImageFilePath(filePath) {
+  return Boolean(filePath && /\.(png|jpe?g|webp|gif|bmp)$/i.test(String(filePath).trim()));
+}
+
 export function getSessionOverridesPath() {
   return path.join(getCacheDir(), "session-overrides.json");
 }
@@ -539,7 +575,7 @@ function sanitizeOverridePatch(patch = {}) {
 
   if (patch.rules && typeof patch.rules === "object") {
     const r = {};
-    for (const bKey of ["enabled", "largeFileBlock", "duplicateReadBlock"]) {
+    for (const bKey of ["enabled", "largeFileBlock", "duplicateReadBlock", "noBackgroundPolling", "isolateVisualAudits"]) {
       if (bKey in patch.rules) {
         r[bKey] = patch.rules[bKey] === null ? null : Boolean(patch.rules[bKey]);
       }
@@ -865,6 +901,16 @@ export const CONFIGURE_TOOL_PROPERTIES = {
     type: "integer",
     description: "Step threshold for long-session handoff nudges (default 120).",
   },
+  no_background_polling: {
+    type: "boolean",
+    description:
+      "Optional: instruct the main agent not to poll background logs and run checks synchronously (default true).",
+  },
+  isolate_visual_audits: {
+    type: "boolean",
+    description:
+      "Optional: instruct the main agent to isolate screenshot/visual audits in a subagent or fresh thread and warn once on direct image reads (default true).",
+  },
   hooks: {
     type: "object",
     description:
@@ -873,7 +919,7 @@ export const CONFIGURE_TOOL_PROPERTIES = {
   rules: {
     type: "object",
     description:
-      "Optional partial map of rule settings: enabled, largeFileBlock, largeFileMaxLines, duplicateReadBlock, duplicateWindowSteps (null unsets in session scope).",
+      "Optional partial map of rule settings: enabled, largeFileBlock, largeFileMaxLines, duplicateReadBlock, duplicateWindowSteps, noBackgroundPolling, isolateVisualAudits (null unsets in session scope).",
   },
   test_only: { type: "boolean", description: "If true, test Qdrant connection without saving." },
 };
@@ -933,6 +979,8 @@ export function applyConfigureArgs(
       }
     }
   }
+  if (args.no_background_polling !== undefined) rulesObj.noBackgroundPolling = args.no_background_polling;
+  if (args.isolate_visual_audits !== undefined) rulesObj.isolateVisualAudits = args.isolate_visual_audits;
   if (Object.keys(rulesObj).length) rulePatch.rules = rulesObj;
 
   const plat = String(platform || "").trim().toLowerCase();

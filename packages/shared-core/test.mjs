@@ -17,12 +17,17 @@ import {
   bashReadGuardPaths,
 } from "./compressor.js";
 import {
+  DEFAULT_CONFIG,
   SESSION_OVERRIDE_TTL_MS,
   addPolicyRule,
+  applyConfigureArgs,
   areRulesEnabled,
   clearSessionOverride,
+  formatTokenEfficiencyRules,
   getReadGuardPolicy,
   getSessionOverride,
+  getTokenEfficiencyRules,
+  isImageFilePath,
   isPathAllowed,
   listActiveSessions,
   loadConfig,
@@ -369,7 +374,11 @@ test("Antigravity read_guard, session_start, and run_command hooks behave cleanl
     assert.equal(s2.decision, "deny");
 
     // 3. SessionStart emits compact <= 400-char brief even if Qdrant is down
-    saveConfig({ qdrantUrl: "http://127.0.0.1:19999", hooks: { postEditIndex: false } });
+    saveConfig({
+      qdrantUrl: "http://127.0.0.1:19999",
+      hooks: { postEditIndex: false },
+      rules: { noBackgroundPolling: false, isolateVisualAudits: false },
+    });
     const ss = runHook("scripts/session_start.mjs", { workspacePaths: [ws] });
     const ssMsg = ss.injectSteps?.[0]?.systemMessage?.systemMessage || "";
     assert.ok(ssMsg.includes("[team-memory]"));
@@ -576,7 +585,11 @@ test("codexqdrant-teamMemory hooks emit valid Codex hookSpecificOutput JSON", ()
       return JSON.parse(out);
     };
 
-    saveConfig({ qdrantUrl: "http://127.0.0.1:19999", hooks: { postEditIndex: false } });
+    saveConfig({
+      qdrantUrl: "http://127.0.0.1:19999",
+      hooks: { postEditIndex: false },
+      rules: { noBackgroundPolling: false, isolateVisualAudits: false },
+    });
 
     const ss = runHook("scripts/session_start.mjs", { cwd: ws, session_id: "s1" });
     assert.equal(ss.continue, true);
@@ -684,6 +697,7 @@ test("Codex logs emitted context bytes and limits briefs and repeated hints", as
       embedProvider: "builtin",
       embedDim: 128,
       hooks: { postEditIndex: false },
+      rules: { noBackgroundPolling: false, isolateVisualAudits: false },
     });
     assert.equal(await runHook("session_start"), "");
     memories = ["First", "Second", "Third"].map((word, index) => ({
@@ -2306,6 +2320,210 @@ test("serveHtmlAtUi serves the shared dashboard configured with a custom apiPref
     assert.match(html, /pinnedSession/);
   } finally {
     await new Promise((r) => server.close(r));
+    env.cleanup();
+  }
+});
+
+test("token-efficiency rules default on, normalize, override, format, and render in dashboard", async () => {
+  const env = withTempEnv();
+  try {
+    assert.equal(DEFAULT_CONFIG.rules.noBackgroundPolling, true);
+    assert.equal(DEFAULT_CONFIG.rules.isolateVisualAudits, true);
+
+    const defCfg = normalizeConfig({});
+    assert.equal(defCfg.rules.noBackgroundPolling, true);
+    assert.equal(defCfg.rules.isolateVisualAudits, true);
+    assert.deepEqual(getTokenEfficiencyRules(defCfg), {
+      active: true,
+      noBackgroundPolling: true,
+      isolateVisualAudits: true,
+    });
+    const text = formatTokenEfficiencyRules(defCfg);
+    assert.match(text, /\[team-memory token-efficiency rules\]/);
+    assert.match(text, /No background log-polling/);
+    assert.match(text, /Isolate screenshot and visual audits/);
+
+    assert.equal(isImageFilePath("/tmp/shot.png"), true);
+    assert.equal(isImageFilePath("/tmp/shot.JPEG"), true);
+    assert.equal(isImageFilePath("/tmp/shot.webp"), true);
+    assert.equal(isImageFilePath("/tmp/file.ts"), false);
+
+    const disabledCfg = normalizeConfig({
+      rules: { noBackgroundPolling: false, isolateVisualAudits: false },
+    });
+    assert.deepEqual(getTokenEfficiencyRules(disabledCfg), {
+      active: false,
+      noBackgroundPolling: false,
+      isolateVisualAudits: false,
+    });
+    assert.equal(formatTokenEfficiencyRules(disabledCfg), "");
+
+    const pausedCfg = normalizeConfig({
+      rules: { enabled: false, noBackgroundPolling: true, isolateVisualAudits: true },
+    });
+    assert.equal(getTokenEfficiencyRules(pausedCfg).active, false);
+    assert.equal(formatTokenEfficiencyRules(pausedCfg), "");
+
+    const applied = applyConfigureArgs(
+      { scope: "global", no_background_polling: false, isolate_visual_audits: false },
+      { platform: "antigravity" }
+    );
+    assert.equal(applied.effectiveConfig.rules.noBackgroundPolling, false);
+    assert.equal(applied.effectiveConfig.rules.isolateVisualAudits, false);
+    assert.equal(loadPlatformConfig("codex").rules.noBackgroundPolling, true);
+
+    saveSessionOverride(
+      { platform: "codex", sessionId: "te-s1" },
+      { rules: { noBackgroundPolling: false } }
+    );
+    assert.equal(
+      loadEffectiveConfig({ platform: "codex", sessionId: "te-s1" }).rules.noBackgroundPolling,
+      false
+    );
+    assert.equal(
+      loadEffectiveConfig({ platform: "codex", sessionId: "te-s1" }).rules.isolateVisualAudits,
+      true
+    );
+
+    const { renderConfigUiHtml } = await import("./config-ui-html.js");
+    const html = renderConfigUiHtml("test-ui");
+    assert.match(html, /r-nbp/);
+    assert.match(html, /r-iva/);
+    assert.match(html, /Token-Efficiency Rules/);
+    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch, "dashboard HTML should contain inline script");
+    // Ensure embedded dashboard JS parses cleanly without syntax errors.
+    new Function(scriptMatch[1]);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("Antigravity and Codex hooks enforce optional token-efficiency rules and warn once on images", () => {
+  const env = withTempEnv();
+  try {
+    const repo = path.join(env.tmp, "repo");
+    fs.mkdirSync(repo, { recursive: true });
+    addPolicyRule(repo, false);
+    const pngPath = path.join(repo, "shot.png");
+    // Minimal 1x1 PNG header bytes (contains NULs so it is treated as binary)
+    fs.writeFileSync(pngPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]));
+
+    const hookEnv = {
+      ...process.env,
+      QDRANT_TEAM_MEMORY_CONFIG_DIR: env.cfgDir,
+      QDRANT_TEAM_MEMORY_CACHE_DIR: env.cacheDir,
+    };
+    const agySessionStart = path.resolve(HERE, "../agyqdrant-teamMemory/scripts/session_start.mjs");
+    const agyReadGuard = path.resolve(HERE, "../agyqdrant-teamMemory/scripts/pre_read_guard.mjs");
+    const codexSessionStart = path.resolve(HERE, "../codexqdrant-teamMemory/scripts/session_start.mjs");
+    const codexPreTool = path.resolve(HERE, "../codexqdrant-teamMemory/scripts/pre_tool_use.mjs");
+
+    // Disable background index / brief lookup while keeping default token-efficiency rules (on)
+    saveConfig({
+      qdrantUrl: "http://127.0.0.1:1",
+      hooks: {
+        sessionBrief: false,
+        codeHints: false,
+        readGuard: true,
+        bashReadGuard: true,
+        rtkRewrite: true,
+        postEditIndex: false,
+        handoffNudge: false,
+      },
+    });
+
+    // Antigravity: rules emitted by default even with sessionBrief: false
+    const agyOnStart = JSON.parse(
+      execFileSync(process.execPath, [agySessionStart], {
+        env: hookEnv,
+        input: JSON.stringify({ conversationId: "te-agy-on", workspacePaths: [repo] }),
+        encoding: "utf8",
+      })
+    );
+    assert.match(agyOnStart.injectSteps?.[0]?.systemMessage?.systemMessage || "", /\[team-memory token-efficiency rules\]/);
+
+    // Antigravity: first view_image / read_file on PNG denied once, retry allowed
+    const agyImgPayload = JSON.stringify({
+      conversationId: "te-agy-on",
+      workspacePaths: [repo],
+      toolCall: { name: "view_image", args: { Path: pngPath } },
+    });
+    const agyDeny = JSON.parse(
+      execFileSync(process.execPath, [agyReadGuard], { env: hookEnv, input: agyImgPayload, encoding: "utf8" })
+    );
+    assert.equal(agyDeny.decision, "deny");
+    assert.match(agyDeny.reason, /Visual audit isolation/);
+    const agyRetry = JSON.parse(
+      execFileSync(process.execPath, [agyReadGuard], { env: hookEnv, input: agyImgPayload, encoding: "utf8" })
+    );
+    assert.equal(agyRetry.decision, "allow");
+
+    // Codex: rules emitted by default even with sessionBrief: false
+    const codexOnStart = JSON.parse(
+      execFileSync(process.execPath, [codexSessionStart], {
+        env: hookEnv,
+        input: JSON.stringify({ session_id: "te-codex-on", cwd: repo }),
+        encoding: "utf8",
+      })
+    );
+    assert.match(codexOnStart.hookSpecificOutput?.additionalContext || "", /\[team-memory token-efficiency rules\]/);
+
+    // Codex: first Read on PNG denied once, retry allowed
+    const codexImgPayload = JSON.stringify({
+      session_id: "te-codex-on",
+      cwd: repo,
+      tool_name: "Read",
+      tool_input: { file_path: pngPath },
+    });
+    const codexDeny = JSON.parse(
+      execFileSync(process.execPath, [codexPreTool], { env: hookEnv, input: codexImgPayload, encoding: "utf8" })
+    );
+    assert.equal(codexDeny.hookSpecificOutput?.permissionDecision, "deny");
+    assert.match(codexDeny.hookSpecificOutput?.permissionDecisionReason || "", /Visual audit isolation/);
+    const codexRetry = JSON.parse(
+      execFileSync(process.execPath, [codexPreTool], { env: hookEnv, input: codexImgPayload, encoding: "utf8" })
+    );
+    assert.equal(codexRetry.hookSpecificOutput?.permissionDecision, undefined);
+
+    // Explicitly disabled (false): no rules injected and image read allowed on first attempt
+    saveConfig({
+      rules: {
+        noBackgroundPolling: false,
+        isolateVisualAudits: false,
+      },
+    });
+    const agyOffStart = JSON.parse(
+      execFileSync(process.execPath, [agySessionStart], {
+        env: hookEnv,
+        input: JSON.stringify({ conversationId: "te-agy-off", workspacePaths: [repo] }),
+        encoding: "utf8",
+      })
+    );
+    assert.doesNotMatch(JSON.stringify(agyOffStart), /token-efficiency rules/);
+
+    const agyOffRead = JSON.parse(
+      execFileSync(process.execPath, [agyReadGuard], {
+        env: hookEnv,
+        input: JSON.stringify({
+          conversationId: "te-agy-off",
+          workspacePaths: [repo],
+          toolCall: { name: "read_file", args: { Path: pngPath } },
+        }),
+        encoding: "utf8",
+      })
+    );
+    assert.equal(agyOffRead.decision, "allow");
+
+    const codexOffStart = JSON.parse(
+      execFileSync(process.execPath, [codexSessionStart], {
+        env: hookEnv,
+        input: JSON.stringify({ session_id: "te-codex-off", cwd: repo }),
+        encoding: "utf8",
+      })
+    );
+    assert.doesNotMatch(JSON.stringify(codexOffStart), /token-efficiency rules/);
+  } finally {
     env.cleanup();
   }
 });

@@ -152,6 +152,7 @@ function categoryForEvent(ev) {
   switch (ev) {
     case "read_guard_large":
     case "bash_read_guard_large":
+    case "visual_audit_guard":
       return "guard_large";
     case "read_guard_dup":
     case "bash_read_guard_dup":
@@ -165,6 +166,7 @@ function categoryForEvent(ev) {
     case "get_repo_context":
     case "search_memory":
     case "handoff_nudge":
+    case "token_efficiency_rules":
       return "hints";
     case "rtk_rewrite":
     case "rtk_compress":
