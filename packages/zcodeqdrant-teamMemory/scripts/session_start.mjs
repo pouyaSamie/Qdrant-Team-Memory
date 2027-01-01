@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  formatTokenEfficiencyRules,
   isPathAllowed,
   loadEffectiveConfig,
   shouldRunHook,
@@ -43,7 +44,8 @@ async function main() {
   );
   touchActiveSession("zcode", sessId);
   const cfg = loadEffectiveConfig({ platform: "zcode", sessionId: sessId });
-  if (!shouldRunHook(cfg, "sessionBrief")) failOpen();
+  const rulesBlock = formatTokenEfficiencyRules(cfg);
+  if (!shouldRunHook(cfg, "sessionBrief") && !rulesBlock) failOpen();
 
   const rawRepo =
     payload.cwd ||
@@ -79,53 +81,56 @@ async function main() {
   }
 
   let brief = "";
-  try {
-    const ctxData = await Promise.race([
-      getRepoContext(repoRoot, cfg, {
+  if (shouldRunHook(cfg, "sessionBrief")) {
+    try {
+      const ctxData = await Promise.race([
+        getRepoContext(repoRoot, cfg, {
+          platform: "zcode",
+          sessionId: sessId,
+          autoIndex: false,
+          skipEvent: true,
+          fullMemoryIds: true,
+        }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 3500).unref()),
+      ]);
+      const meta = gitMetadata(repoRoot);
+      const repoMap =
+        ctxData.repo_map && !String(ctxData.repo_map).startsWith("Not indexed yet.")
+          ? ctxData.repo_map
+          : "";
+      brief = formatSessionBrief(
+        ctxData.repo_id,
+        meta,
+        ctxData.memories || [],
+        repoMap,
+        queued,
+        undefined,
+        isGraphRuntimeReady()
+      );
+      recordEvent({
         platform: "zcode",
         sessionId: sessId,
-        autoIndex: false,
-        skipEvent: true,
-        fullMemoryIds: true,
-      }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 3500).unref()),
-    ]);
-    const meta = gitMetadata(repoRoot);
-    const repoMap =
-      ctxData.repo_map && !String(ctxData.repo_map).startsWith("Not indexed yet.")
-        ? ctxData.repo_map
-        : "";
-    brief = formatSessionBrief(
-      ctxData.repo_id,
-      meta,
-      ctxData.memories || [],
-      repoMap,
-      queued,
-      undefined,
-      isGraphRuntimeReady()
-    );
-    recordEvent({
-      platform: "zcode",
-      sessionId: sessId,
-      repoId: ctxData.repo_id,
-      event: "session_start",
-      memoryIds: deliveredMemoryIds(brief, ctxData.memories || []),
-      latencyMs: Date.now() - t0,
-      tokensSavedEst: (ctxData.memories?.length || 0) * 120 + (repoMap ? 400 : 0),
-      contextBytes: Buffer.byteLength(brief, "utf8"),
-      detail: `${ctxData.memories?.length || 0} memories loaded`,
-      ok: true,
-    });
-  } catch {
-    failOpen();
+        repoId: ctxData.repo_id,
+        event: "session_start",
+        memoryIds: deliveredMemoryIds(brief, ctxData.memories || []),
+        latencyMs: Date.now() - t0,
+        tokensSavedEst: (ctxData.memories?.length || 0) * 120 + (repoMap ? 400 : 0),
+        contextBytes: Buffer.byteLength(brief, "utf8"),
+        detail: `${ctxData.memories?.length || 0} memories loaded`,
+        ok: true,
+      });
+    } catch {
+      brief = "";
+    }
   }
 
-  if (!brief.trim()) failOpen();
+  const combined = [brief.trim(), rulesBlock].filter(Boolean).join("\n\n");
+  if (!combined) failOpen();
   process.stdout.write(
     JSON.stringify({
       hookSpecificOutput: {
         hookEventName: "SessionStart",
-        additionalContext: brief.trim(),
+        additionalContext: combined,
       },
     }) + "\n"
   );

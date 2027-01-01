@@ -9,6 +9,8 @@ import { chooseCommandRewrite, bashReadGuardPaths } from "../core/compressor.js"
 import {
   expandUser,
   getReadGuardPolicy,
+  getTokenEfficiencyRules,
+  isImageFilePath,
   isPathAllowed,
   loadEffectiveConfig,
   shouldRunHook,
@@ -215,13 +217,58 @@ async function main() {
   }
 
   // File Read guard
-  if (/^(Read|read_file)$/i.test(toolName)) {
+  if (/^(Read|read_file|view_image)$/i.test(toolName)) {
+    const rawFile = input.file_path || input.path || input.Path || input.image_path || input.ImagePath || "";
+    const baseCwd = payload.cwd || process.cwd();
+    const sessId = rawSessId.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const statePath = path.join(os.tmpdir(), `codex-tm-read-${sessId}.json`);
+    const te = getTokenEfficiencyRules(cfg);
+    if (te.isolateVisualAudits && (/^view_image$/i.test(toolName) || isImageFilePath(rawFile))) {
+      let resolved = "";
+      if (rawFile && typeof rawFile === "string") {
+        const abs = path.isAbsolute(expandUser(rawFile))
+          ? expandUser(rawFile)
+          : path.resolve(baseCwd, expandUser(rawFile));
+        try {
+          resolved = fs.realpathSync(abs);
+        } catch {
+          resolved = abs;
+        }
+      }
+      const allowed =
+        (resolved && isPathAllowed(resolved).allowed) ||
+        (baseCwd && isPathAllowed(baseCwd).allowed);
+      if (allowed) {
+        const state = loadState(statePath);
+        if (!Array.isArray(state.warned_visual)) state.warned_visual = [];
+        const key = resolved || "view_image";
+        if (!state.warned_visual.includes(key)) {
+          state.warned_visual.push(key);
+          if (state.warned_visual.length > 80) state.warned_visual = state.warned_visual.slice(-60);
+          saveState(statePath, state);
+          const label = path.basename(resolved || "view_image");
+          recordEvent({
+            platform: "codex",
+            sessionId: sessId,
+            repoId: computeRepoId(resolveRepoRoot(baseCwd || path.dirname(resolved || process.cwd()))),
+            event: "visual_audit_guard",
+            tokensSavedEst: 1500,
+            rawTokensEst: 1500,
+            detail: label,
+            ok: true,
+          });
+          deny(
+            `Visual audit isolation is enabled: keep screenshots/images (${label}) out of this coding thread. Delegate visual inspection to a subagent or fresh thread and return text-only findings + file paths (retrying will be allowed).`
+          );
+        }
+      }
+      if (/^view_image$/i.test(toolName)) allow();
+    }
+
     const readRg = getReadGuardPolicy(cfg, { isBash: false });
     if (!readRg.active) allow();
-    const rawFile = input.file_path || input.path || input.Path || "";
     if (!rawFile || typeof rawFile !== "string") allow();
 
-    const baseCwd = payload.cwd || process.cwd();
     const absPath = path.isAbsolute(expandUser(rawFile))
       ? expandUser(rawFile)
       : path.resolve(baseCwd, expandUser(rawFile));
@@ -238,8 +285,6 @@ async function main() {
 
     if (!isPathAllowed(resolved).allowed) allow();
 
-    const sessId = rawSessId.replace(/[^a-zA-Z0-9._-]/g, "_");
-    const statePath = path.join(os.tmpdir(), `codex-tm-read-${sessId}.json`);
     const state = loadState(statePath);
     state.step = Number(state.step || 0) + 1;
 

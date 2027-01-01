@@ -26,7 +26,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|shell|exec_command|Read|read_file",
+        "matcher": "Bash|shell|exec_command|Read|read_file|view_image",
         "hooks": [
           {
             "type": "command",

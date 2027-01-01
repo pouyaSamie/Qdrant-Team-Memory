@@ -98,7 +98,7 @@ const desiredEvents = {
   ],
   PreToolUse: [
     {
-      matcher: "Bash|Read",
+      matcher: "Bash|Read|view_image",
       hooks: [
         {
           type: "process",

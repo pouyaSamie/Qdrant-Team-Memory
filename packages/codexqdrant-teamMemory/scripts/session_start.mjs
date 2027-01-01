@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  formatTokenEfficiencyRules,
   isPathAllowed,
   loadEffectiveConfig,
   shouldRunHook,
@@ -38,7 +39,8 @@ async function main() {
   const sessId = String(payload.session_id || payload.conversationId || "default");
   touchActiveSession("codex", sessId);
   const cfg = loadEffectiveConfig({ platform: "codex", sessionId: sessId });
-  if (!shouldRunHook(cfg, "sessionBrief")) failOpen();
+  const rulesBlock = formatTokenEfficiencyRules(cfg);
+  if (!shouldRunHook(cfg, "sessionBrief") && !rulesBlock) failOpen();
 
   const rawRepo = payload.cwd || payload.workspace || "";
   if (!rawRepo || !fs.existsSync(rawRepo) || !fs.statSync(rawRepo).isDirectory()) {
@@ -67,39 +69,45 @@ async function main() {
     // non-fatal
   }
 
-  let memories;
-  try {
-    memories = await Promise.race([
-      recentMemories(repoId, 2, cfg, true),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 3500).unref()),
-    ]);
-  } catch {
-    failOpen();
+  let memories = [];
+  if (shouldRunHook(cfg, "sessionBrief")) {
+    try {
+      memories = await Promise.race([
+        recentMemories(repoId, 2, cfg, true),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 3500).unref()),
+      ]);
+    } catch {
+      memories = [];
+    }
   }
 
-  if (!memories.length) failOpen();
-  const header = `[team-memory] repo=${repoId}`.slice(0, 200);
-  const lineBudget = Math.floor((MAX_BRIEF_CHARS - header.length) / memories.length) - 1;
-  const lines = memories.map(({ kind, content }) =>
-    `- [${kind}] ${content.replace(/\s+/g, " ").trim()}`.slice(0, lineBudget).replace(/[\uD800-\uDBFF]$/, "")
-  );
-  const brief = [header, ...lines].join("\n");
+  let brief = "";
+  if (memories.length) {
+    const header = `[team-memory] repo=${repoId}`.slice(0, 200);
+    const lineBudget = Math.floor((MAX_BRIEF_CHARS - header.length) / memories.length) - 1;
+    const lines = memories.map(({ kind, content }) =>
+      `- [${kind}] ${content.replace(/\s+/g, " ").trim()}`.slice(0, lineBudget).replace(/[\uD800-\uDBFF]$/, "")
+    );
+    brief = [header, ...lines].join("\n");
+  }
+  const combined = [brief, rulesBlock].filter(Boolean).join("\n\n");
+  if (!combined) failOpen();
   recordEvent({
     platform: "codex",
     sessionId: sessId,
     repoId,
-    event: "session_start",
-    memoryIds: memories.map(m => m.id),
+    event: memories.length ? "session_start" : "token_efficiency_rules",
+    ...(memories.length ? { memoryIds: memories.map(m => m.id) } : {}),
     latencyMs: Date.now() - t0,
-    contextBytes: Buffer.byteLength(brief, "utf8"),
-    detail: `${memories.length} memories loaded`,
+    contextBytes: Buffer.byteLength(combined, "utf8"),
+    detail: memories.length ? `${memories.length} memories loaded` : "token-efficiency rules",
   });
   process.stdout.write(
     JSON.stringify({
       continue: true,
       hookSpecificOutput: {
         hookEventName: "SessionStart",
-        additionalContext: brief,
+        additionalContext: combined,
       },
     }) + "\n",
     () => process.exit(0)

@@ -12,7 +12,10 @@ import { compressCommandOutput, bashReadGuardPaths } from "../core/compressor.js
 import {
   areRulesEnabled,
   expandUser,
+  formatTokenEfficiencyRules,
   getReadGuardPolicy,
+  getTokenEfficiencyRules,
+  isImageFilePath,
   isPathAllowed,
   loadEffectiveConfig,
   shouldRunHook,
@@ -48,6 +51,8 @@ function getSessionState(sessionKey) {
       step: 0,
       reads: new Map(),
       largeWarned: new Set(),
+      visualWarned: new Set(),
+      efficiencyRulesSent: false,
       retrieval: retrievalState(),
       promptReminders: new Map(),
       seenUsageIds: new Set(),
@@ -150,6 +155,7 @@ function handleBeforeTool(toolName, args, directory, sessionKey) {
     st.directory = directory;
     st.retrieval = retrievalState();
     st.promptReminders.clear();
+    st.efficiencyRulesSent = false;
   }
   st.totalSteps += 1;
 
@@ -173,6 +179,47 @@ function handleBeforeTool(toolName, args, directory, sessionKey) {
   }
 
   const baseDir = directory || process.cwd();
+  const te = getTokenEfficiencyRules(cfg);
+  if (te.isolateVisualAudits && /^(read|read_file|view_image)$/i.test(toolName)) {
+    const rawImg = String(args?.filePath || args?.file_path || args?.path || args?.image_path || "").trim();
+    if (/^view_image$/i.test(toolName) || isImageFilePath(rawImg)) {
+      let target = "";
+      if (rawImg) {
+        const expanded = expandUser(rawImg);
+        const abs = path.isAbsolute(expanded) ? expanded : path.resolve(baseDir, expanded);
+        try {
+          target = fs.realpathSync(abs);
+        } catch {
+          target = abs;
+        }
+      }
+      if ((target && isPathAllowed(target).allowed) || (directory && isPathAllowed(directory).allowed)) {
+        const key = target || "view_image";
+        if (!st.visualWarned.has(key)) {
+          st.visualWarned.add(key);
+          if (st.visualWarned.size > 80) {
+            st.visualWarned = new Set([...st.visualWarned].slice(-60));
+          }
+          const label = path.basename(target || "view_image");
+          const repoId = computeRepoId(resolveRepoRoot(directory || path.dirname(target || process.cwd())));
+          recordEvent({
+            platform: "opencode",
+            sessionId: sessionKey,
+            repoId,
+            event: "visual_audit_guard",
+            tokensSavedEst: 1500,
+            rawTokensEst: 1500,
+            detail: label,
+            ok: true,
+          });
+          throw new Error(
+            `Visual audit isolation is enabled: keep screenshots/images (${label}) out of this coding thread. Delegate visual inspection to a subagent or fresh thread and return text-only findings + file paths (retrying is allowed).`
+          );
+        }
+      }
+      if (/^view_image$/i.test(toolName)) return null;
+    }
+  }
   let paths = [];
   let isBounded = false;
   let isBash = false;
@@ -448,6 +495,7 @@ async function buildPromptReminders(sessionKey, directory, promptText) {
     st.directory = directory;
     st.retrieval = retrievalState();
     st.promptReminders.clear();
+    st.efficiencyRulesSent = false;
   }
   st.totalSteps += 1;
 
@@ -463,6 +511,22 @@ async function buildPromptReminders(sessionKey, directory, promptText) {
     const wrapped = `<system-reminder>\n${block.text}\n</system-reminder>`;
     reminders.push(wrapped);
     block.commit(wrapped);
+  }
+
+  const rulesBlock = formatTokenEfficiencyRules(cfg);
+  if (rulesBlock && !st.efficiencyRulesSent) {
+    st.efficiencyRulesSent = true;
+    const wrapped = `<system-reminder>\n${rulesBlock}\n</system-reminder>`;
+    reminders.push(wrapped);
+    const repoId = directory && fs.existsSync(directory) ? computeRepoId(resolveRepoRoot(directory)) : "";
+    recordEvent({
+      ...meta,
+      repoId,
+      event: "token_efficiency_rules",
+      contextBytes: Buffer.byteLength(wrapped, "utf8"),
+      detail: "token-efficiency rules",
+      ok: true,
+    });
   }
 
   const threshold = Number(cfg.handoffNudgeSteps || 120);
@@ -579,6 +643,7 @@ async function handleSessionContext(sessionKey, directory, event) {
       st.directory = directory;
       st.retrieval = retrievalState();
       st.promptReminders.clear();
+      st.efficiencyRulesSent = false;
     }
 
     const userIndices = [];
@@ -658,6 +723,8 @@ export default {
             const st = getSessionState(sid);
             st.reads.clear();
             st.largeWarned.clear();
+            st.visualWarned.clear();
+            st.efficiencyRulesSent = false;
             st.retrieval = retrievalState();
             st.promptReminders.clear();
             return;
@@ -742,6 +809,8 @@ export default {
           const st = getSessionState(sid);
           st.reads.clear();
           st.largeWarned.clear();
+          st.visualWarned.clear();
+          st.efficiencyRulesSent = false;
           st.retrieval = retrievalState();
           st.promptReminders.clear();
         });

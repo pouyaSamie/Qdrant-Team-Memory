@@ -11,8 +11,11 @@ import {
   areRulesEnabled,
   ensureDefaultConfigExists,
   expandUser,
+  formatTokenEfficiencyRules,
   getConfigPath,
   getReadGuardPolicy,
+  getTokenEfficiencyRules,
+  isImageFilePath,
   isPathAllowed,
   loadConfig,
   loadEffectiveConfig,
@@ -311,6 +314,61 @@ export function apply(ctx) {
       let isBounded = false;
       let isBash = false;
 
+      const te = getTokenEfficiencyRules(cfg);
+      if (
+        te.isolateVisualAudits &&
+        (toolName === "view_image" ||
+          toolName === "image" ||
+          (toolName === "read" && isImageFilePath(args.file_path || args.path || "")))
+      ) {
+        const rawImg = String(args.file_path || args.path || args.image_path || "").trim();
+        let target = "";
+        if (rawImg) {
+          const expanded = expandUser(rawImg);
+          const abs = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(baseCwd, expanded);
+          try {
+            target = fs.realpathSync(abs);
+          } catch {
+            target = abs;
+          }
+        }
+        if ((target && isPathAllowed(target).allowed) || (baseCwd && isPathAllowed(baseCwd).allowed)) {
+          let st = sessionReads.get(sessKey);
+          if (!st) {
+            if (sessionReads.size >= 50) {
+              const oldestKey = sessionReads.keys().next().value;
+              if (oldestKey !== undefined) sessionReads.delete(oldestKey);
+            }
+            st = { step: 0, reads: new Map(), largeWarned: new Set(), visualWarned: new Set() };
+            sessionReads.set(sessKey, st);
+          }
+          if (!st.visualWarned) st.visualWarned = new Set();
+          const key = target || toolName;
+          if (!st.visualWarned.has(key)) {
+            st.visualWarned.add(key);
+            if (st.visualWarned.size > 80) {
+              st.visualWarned = new Set([...st.visualWarned].slice(-60));
+            }
+            const label = path.basename(target || toolName);
+            const repoId = computeRepoId(resolveRepoRoot(workspaceHint || path.dirname(target || process.cwd())));
+            recordEvent({
+              platform: "dsh",
+              sessionId: sessKey,
+              repoId,
+              event: "visual_audit_guard",
+              tokensSavedEst: 1500,
+              rawTokensEst: 1500,
+              detail: label,
+              ok: true,
+            });
+            return {
+              reason: `Visual audit isolation is enabled: keep screenshots/images (${label}) out of this coding thread. Delegate visual inspection to a subagent or fresh thread and return text-only findings + file paths (retry once if strictly required).`,
+            };
+          }
+        }
+        if (toolName !== "read") return undefined;
+      }
+
       if (toolName === "read") {
         const rg = getReadGuardPolicy(cfg, { isBash: false });
         if (!rg.active) return undefined;
@@ -339,7 +397,7 @@ export function apply(ctx) {
           const oldestKey = sessionReads.keys().next().value;
           if (oldestKey !== undefined) sessionReads.delete(oldestKey);
         }
-        st = { step: 0, reads: new Map(), largeWarned: new Set() };
+        st = { step: 0, reads: new Map(), largeWarned: new Set(), visualWarned: new Set() };
         sessionReads.set(sessKey, st);
       }
       st.step += 1;
@@ -432,6 +490,7 @@ export function apply(ctx) {
       }
       st = {
         briefSent: false,
+        efficiencyRulesSent: false,
         recentHintTurns: [],
         totalSteps: 0,
         lastNudgeStep: 0,
@@ -591,6 +650,7 @@ export function apply(ctx) {
       if (st.cwd && st.cwd !== cwd) {
           st.cwd = cwd;
           st.briefSent = false;
+          st.efficiencyRulesSent = false;
           st.recentHintTurns = [];
           st.usedGraph = false;
           st.pendingGraphNudge = false;
@@ -619,6 +679,21 @@ export function apply(ctx) {
             } catch {
               // fail open
             }
+          }
+
+          const rulesBlock = formatTokenEfficiencyRules(cfg);
+          if (rulesBlock && !st.efficiencyRulesSent) {
+            st.efficiencyRulesSent = true;
+            const msg = makeReminderMessage(rulesBlock, "token-efficiency");
+            additions.push(msg);
+            recordEvent({
+              ...meta,
+              repoId: computeRepoId(cwd),
+              event: "token_efficiency_rules",
+              contextBytes: Buffer.byteLength(msg.content[0].text, "utf8"),
+              detail: "token-efficiency rules",
+              ok: true,
+            });
           }
 
           if (st.pendingGraphNudge && !st.usedGraph && !st.graphNudgeSent && shouldRunHook(cfg, "sessionBrief")) {
@@ -708,14 +783,29 @@ export function apply(ctx) {
       lockedPlatform: "dsh",
     });
 
-    async function handler(req, res) {
-      const conn = typeof ctx.get === "function" ? ctx.get("connection") : undefined;
-      if (conn && typeof conn.admit === "function") {
-        const admission = conn.admit(req);
-        if (admission && typeof admission === "object" && admission.rejection !== undefined) {
-          res.writeHead(admission.rejection, { "content-type": "application/json; charset=utf-8" });
-          res.end(JSON.stringify({ error: "unauthorized" }));
-          return;
+    async function handler(req, res, peer) {
+      // DSH 0.4 admits configured routes before invoking the handler and passes the
+      // admitted Peer. Re-admitting the raw IncomingMessage throws because admit()
+      // expects a ConnectionTrustRequest ({ headers, method, url: URL, signal, ... }).
+      // Keep an admission fallback for hosts that invoke handlers without a Peer.
+      if (peer === undefined) {
+        const conn = typeof ctx.get === "function" ? ctx.get("connection") : undefined;
+        if (conn && typeof conn.admit === "function") {
+          const host = req.headers?.host || "localhost";
+          const request = {
+            headers: req.headers || {},
+            method: req.method || "GET",
+            url: new URL(req.url || "/", `http://${host}`),
+            transport: "http",
+            signal: new AbortController().signal,
+            socket: req.socket,
+          };
+          const admission = conn.admit(request);
+          if (admission && typeof admission === "object" && admission.rejection !== undefined) {
+            res.writeHead(admission.rejection, { "content-type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ error: "unauthorized" }));
+            return;
+          }
         }
       }
       await apiHandler(req, res);

@@ -7,6 +7,8 @@ import { buildFileSkeleton } from "../core/chunker.js";
 import {
   expandUser,
   getReadGuardPolicy,
+  getTokenEfficiencyRules,
+  isImageFilePath,
   isPathAllowed,
   loadEffectiveConfig,
 } from "../core/config.js";
@@ -77,10 +79,59 @@ async function main() {
 
   const rawConvId = String(payload.conversationId || "default");
   const cfg = loadEffectiveConfig({ platform: "antigravity", sessionId: rawConvId });
+  const toolName = String(payload?.toolCall?.name || payload?.toolName || payload?.tool_name || "");
+  const args = payload?.toolCall?.args || {};
+  const rawPath = args.Path || args.AbsolutePath || args.ImagePath || args.path || args.file_path || "";
+  const convId = rawConvId.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const statePath = path.join(os.tmpdir(), `agy-tm-read-${convId}.json`);
+  const te = getTokenEfficiencyRules(cfg);
+  if (te.isolateVisualAudits && (/^view_image$/i.test(toolName) || isImageFilePath(rawPath))) {
+    let resolved = "";
+    if (rawPath && typeof rawPath === "string") {
+      try {
+        resolved = fs.realpathSync(expandUser(rawPath));
+      } catch {
+        resolved = path.resolve(expandUser(rawPath));
+      }
+    }
+    const ws = String((payload.workspacePaths || [])[0] || payload.cwd || "");
+    const allowed =
+      (resolved && isPathAllowed(resolved).allowed) ||
+      (ws && isPathAllowed(ws).allowed);
+    if (allowed) {
+      let state = loadState(statePath);
+      const compactions = countCheckpoints(String(payload.transcriptPath || ""));
+      if (compactions > Number(state.compactions || 0)) {
+        state = { compactions, reads: {}, warned_large: [], warned_visual: [] };
+      }
+      if (!Array.isArray(state.warned_visual)) state.warned_visual = [];
+      const key = resolved || "view_image";
+      if (!state.warned_visual.includes(key)) {
+        state.warned_visual.push(key);
+        if (state.warned_visual.length > 80) state.warned_visual = state.warned_visual.slice(-60);
+        saveState(statePath, state);
+        const label = path.basename(resolved || "view_image");
+        recordEvent({
+          platform: "antigravity",
+          sessionId: convId,
+          repoId: computeRepoId(resolveRepoRoot(ws || path.dirname(resolved || process.cwd()))),
+          event: "visual_audit_guard",
+          tokensSavedEst: 1500,
+          rawTokensEst: 1500,
+          detail: label,
+          ok: true,
+        });
+        deny(
+          `Visual audit isolation is enabled: keep screenshots/images (${label}) out of this coding thread. Delegate visual inspection to a subagent or fresh thread and return text-only findings + file paths (retrying will be allowed).`
+        );
+      }
+      if (/^view_image$/i.test(toolName)) allow();
+    }
+  }
+
   const rg = getReadGuardPolicy(cfg, { isBash: false });
   if (!rg.active) allow();
 
-  const args = payload?.toolCall?.args || {};
   const filePath = args.Path || args.AbsolutePath || args.path || "";
   if (!filePath || typeof filePath !== "string") allow();
 
@@ -100,8 +151,6 @@ async function main() {
 
   if (!isPathAllowed(resolved).allowed) allow();
 
-  const convId = rawConvId.replace(/[^a-zA-Z0-9._-]/g, "_");
-  const statePath = path.join(os.tmpdir(), `agy-tm-read-${convId}.json`);
   let state = loadState(statePath);
 
   const compactions = countCheckpoints(String(payload.transcriptPath || ""));

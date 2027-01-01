@@ -30,7 +30,7 @@
         ]
       },
       {
-        "matcher": "read_file|view_file",
+        "matcher": "read_file|view_file|view_image",
         "hooks": [
           {
             "type": "command",

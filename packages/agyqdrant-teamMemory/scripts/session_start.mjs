@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  formatTokenEfficiencyRules,
   isPathAllowed,
   loadEffectiveConfig,
   shouldRunHook,
@@ -38,7 +39,8 @@ async function main() {
   const convId = String(payload.conversationId || "default");
   touchActiveSession("antigravity", convId);
   const cfg = loadEffectiveConfig({ platform: "antigravity", sessionId: convId });
-  if (!shouldRunHook(cfg, "sessionBrief")) failOpen();
+  const rulesBlock = formatTokenEfficiencyRules(cfg);
+  if (!shouldRunHook(cfg, "sessionBrief") && !rulesBlock) failOpen();
 
   const workspacePaths = payload.workspacePaths || [];
   const rawRepo = workspacePaths[0] || payload.cwd || "";
@@ -73,25 +75,28 @@ async function main() {
     // non-fatal
   }
 
-  try {
-    const res = await Promise.race([
-      buildCompactBrief(repoRoot, cfg, {
-        platform: "antigravity",
-        sessionId: convId,
-        autoIndex: false, skipEvent: true,
-      }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 3500)),
-    ]);
-    brief = res?.text || "";
-    if (brief.trim()) recordDeliveredBrief(res, {platform:"antigravity", sessionId:convId});
-  } catch {
-    failOpen();
+  if (shouldRunHook(cfg, "sessionBrief")) {
+    try {
+      const res = await Promise.race([
+        buildCompactBrief(repoRoot, cfg, {
+          platform: "antigravity",
+          sessionId: convId,
+          autoIndex: false, skipEvent: true,
+        }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 3500)),
+      ]);
+      brief = res?.text || "";
+      if (brief.trim()) recordDeliveredBrief(res, {platform:"antigravity", sessionId:convId});
+    } catch {
+      brief = "";
+    }
   }
 
-  if (!brief.trim()) failOpen();
+  const combined = [brief.trim(), rulesBlock].filter(Boolean).join("\n\n");
+  if (!combined) failOpen();
   process.stdout.write(
     JSON.stringify({
-      injectSteps: [{ systemMessage: { systemMessage: brief.trim() } }],
+      injectSteps: [{ systemMessage: { systemMessage: combined } }],
     }) + "\n"
   );
 }

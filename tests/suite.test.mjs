@@ -1123,6 +1123,7 @@ describe("Hooks, Telemetry, MCP & DSH Plugin", () => {
       qdrantUrl: `http://127.0.0.1:${qPort}`,
       embedProvider: "builtin",
       hooks: { ...savedBeforeMock.hooks, postEditIndex: false },
+      rules: { ...savedBeforeMock.rules, noBackgroundPolling: false, isolateVisualAudits: false },
     });
 
     const runHookAsync = async (scriptPath, inputObj) => {
@@ -1241,6 +1242,7 @@ describe("Hooks, Telemetry, MCP & DSH Plugin", () => {
     const query = "Find the handler that expires a session";
     try {
       saveConfig({ hooks: { postEditIndex: false, codeHints: true, sessionBrief: true },
+        rules: { noBackgroundPolling: false, isolateVisualAudits: false },
         opencodeRetrieval: { briefChars: 140, hintChars: 110, memoryChars: 160 } });
       assert.equal(explorationQuery("shell", { command: "cd . && rg -n expireSession" }, dir), "expireSession");
       assert.equal(explorationQuery("shell", { command: "find . -name '*expireSession*'" }, dir), "expireSession");
@@ -1881,5 +1883,86 @@ describe("Hooks, Telemetry, MCP & DSH Plugin", () => {
       resetHarnessConfig("dsh");
       saveConfig(prevCfg);
     }
+  });
+
+  it("serves the DSH Memory UI route when DSH 0.4 passes an admitted peer and falls back to a ConnectionTrustRequest", async () => {
+    let registered;
+    let admitCalls = 0;
+    let admittedRequest;
+    const mockCtx = {
+      tools: { register() {}, guard() {} },
+      inject(services, fn) {
+        if (services.includes("webServer")) {
+          fn({
+            webServer: {
+              register(route) {
+                registered = route;
+                return () => {};
+              },
+            },
+            effect(callback) {
+              return callback();
+            },
+          });
+        }
+      },
+      on() {},
+      get(name) {
+        if (name !== "connection") return undefined;
+        return {
+          admit(request) {
+            admitCalls += 1;
+            admittedRequest = request;
+            if (!(request.url instanceof URL)) throw new TypeError("admit expects a URL object");
+            return { peer: { id: "admitted" } };
+          },
+        };
+      },
+    };
+
+    applyDsh(mockCtx);
+    assert.ok(registered, "DSH web route should be registered");
+    assert.equal(registered.kind, "prefix");
+    assert.equal(registered.path, "/api/dshqdrant-teammemory");
+
+    const invokeHandler = async (peer) => {
+      const req = {
+        url: "/api/dshqdrant-teammemory/ui?tab=live",
+        method: "GET",
+        headers: { host: "127.0.0.1:3080" },
+        socket: {},
+      };
+      const res = {
+        statusCode: 200,
+        headers: {},
+        body: "",
+        writeHead(status, headers) {
+          this.statusCode = status;
+          Object.assign(this.headers, headers || {});
+          return this;
+        },
+        end(chunk) {
+          if (chunk !== undefined) this.body += String(chunk);
+        },
+      };
+      await registered.handler(req, res, peer);
+      return res;
+    };
+
+    const withPeer = await invokeHandler({ principal: { kind: "owner" } });
+    assert.equal(withPeer.statusCode, 200);
+    assert.match(withPeer.headers["content-type"] || "", /text\/html/);
+    assert.match(withPeer.body, /dshqdrant-teamMemory/);
+    assert.equal(admitCalls, 0, "an already-admitted DSH 0.4 peer must not trigger connection.admit");
+
+    const withoutPeer = await invokeHandler(undefined);
+    assert.equal(withoutPeer.statusCode, 200);
+    assert.match(withoutPeer.body, /dshqdrant-teamMemory/);
+    assert.equal(admitCalls, 1);
+    assert.ok(admittedRequest.url instanceof URL);
+    assert.equal(admittedRequest.headers.host, "127.0.0.1:3080");
+    assert.equal(admittedRequest.method, "GET");
+    assert.equal(admittedRequest.transport, "http");
+    assert.ok(admittedRequest.signal instanceof AbortSignal);
   });
 });
