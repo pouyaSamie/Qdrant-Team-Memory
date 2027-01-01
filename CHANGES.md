@@ -2,6 +2,11 @@
 
 ## v0.3.1
 
+- **PI-Desktop native plugin package (`packages/pidesktopqdrant-teamMemory/`):**
+  - Added self-contained `pidesktopqdrant-teamMemory` plugin (`manifest.json`, `main.cjs`, `src/extension.js`, `bin/mcp-server.mjs`, `bin/mcp-server.sh`, `bin/config-ui.mjs`, `bin/bg-index.mjs`, `skills/qdrant-team-memory-{explore,handoff,configure}.md`, `rules/AGENTS.md`, `install.sh`, `uninstall.sh`).
+  - Exposes all 8 MCP tools declaratively via `contributes.mcpServers` (stdio), contributes skills via `contributes.skills`, and ships a trusted `ExtensionAPI` module (`contributes.agentExtensions`) implementing `before_agent_start` (session brief, memory/code hints, token-efficiency rules, handoff nudges), `tool_call` (Read Guard, Bash File-Dump Guard, visual audit guard), `tool_result` (in-process RTK command compression, search hints, post-edit background indexing), and `session_compact` cache reset.
+  - Installer detects `~/.pi-desktop` and `~/.pi-desktop-dev` (or `$PI_DESKTOP_HOME`), backs up and updates `plugins/registry.json`, installs skills and marked `AGENTS.md` instructions into `~/.pi/agent/`, and restarts any running Config Web UI daemon.
+  - Added `pidesktop` platform support and rose badge styling across `packages/shared-core/` (`config.js`, `telemetry.js`, `savings-home.js`, `config-ui-html.js`, `runtime.js`), `scripts/sync-and-pack.mjs`, CI/release workflows, docs, and `tests/suite.test.mjs`.
 - **Token-efficiency rules (on by default, dashboard-configurable):**
   - Added per-harness and per-session `rules.noBackgroundPolling` and `rules.isolateVisualAudits` (both default `true`), `configure_team_memory` flags (`no_background_polling`, `isolate_visual_audits`), and toggles in the shared Config UI (`#r-nbp`, `#r-iva`) and DSH `RulesAndHooksEditor`.
   - Injected `[team-memory token-efficiency rules]` once per session across all 5 harnesses (even when `sessionBrief` is off) and added a warn-once `visual_audit_guard` (retry allowed) on `view_image` and direct image reads.

@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "id": "local.qdrant-team-memory",
+  "name": "Qdrant Team Memory",
+  "version": "0.3.1",
+  "description": "AST-chunked codebase RAG, local JS/TS Code Graph, token-saving guards, and persistent team memory backed by Qdrant.",
+  "author": "Pouya Samie",
+  "main": "main.cjs",
+  "engines": {
+    "piDesktop": ">=0.14.0"
+  },
+  "activationEvents": [
+    "onStartup"
+  ],
+  "permissions": [
+    "agent.extension",
+    "agent.prompt.inject",
+    "mcp.server.local"
+  ],
+  "contributes": {
+    "agentExtensions": [
+      "src/extension.js"
+    ],
+    "skills": [
+      "skills/qdrant-team-memory-explore.md",
+      "skills/qdrant-team-memory-handoff.md",
+      "skills/qdrant-team-memory-configure.md"
+    ],
+    "mcpServers": [
+      {
+        "id": "pidesktopqdrant_teammemory",
+        "label": "Qdrant Team Memory",
+        "transport": "stdio",
+        "command": "node",
+        "args": [
+          "bin/mcp-server.mjs"
+        ]
+      }
+    ]
+  }
+}
