@@ -1,7 +1,14 @@
 # Changelog
 
-## Unreleased
+## v0.3.1
 
+- **Token-efficiency rules (on by default, dashboard-configurable):**
+  - Added per-harness and per-session `rules.noBackgroundPolling` and `rules.isolateVisualAudits` (both default `true`), `configure_team_memory` flags (`no_background_polling`, `isolate_visual_audits`), and toggles in the shared Config UI (`#r-nbp`, `#r-iva`) and DSH `RulesAndHooksEditor`.
+  - Injected `[team-memory token-efficiency rules]` once per session across all 5 harnesses (even when `sessionBrief` is off) and added a warn-once `visual_audit_guard` (retry allowed) on `view_image` and direct image reads.
+- **DeepSeek Harness 0.4 Memory page fix (`packages/dshqdrant-teamMemory/index.js`):**
+  - Fixed the blank white Team Memory / Memory page under DSH 0.4: the web API handler no longer calls `connection.admit(req)` on the raw Node request for routes already admitted by the host. DSH 0.4 admits the route and passes the admitted Peer to the handler, and `admit()` expects a `ConnectionTrustRequest` with a `URL` object.
+  - Kept a fallback for older hosts that call the handler without a Peer, constructing a proper `ConnectionTrustRequest` before calling `connection.admit()`.
+  - Added a regression test that verifies `/api/dshqdrant-teammemory/ui` serves HTML with an admitted Peer and through the fallback admission path.
 - **ZCode & OpenCode hook/installer parity (`packages/zcodeqdrant-teamMemory/`, `packages/opencodeqdrant-teamMemory/`):**
   - Updated ZCode `scripts/session_start.mjs` to pass `isGraphRuntimeReady()` into `formatSessionBrief` and record `contextBytes` in telemetry so ZCode sessions advertise `Graph: ready (JS/TS)` when the local graph runtime is available.
   - Added `bashReadGuard` (duplicate and large unbounded shell file-dump protection) and embedded `bin/tm-compress.mjs` fallback command rewriting (`chooseCommandRewrite`) to ZCode `scripts/pre_tool_use.mjs`, plus `rawTokensEst` and `contextBytes` telemetry fields.
