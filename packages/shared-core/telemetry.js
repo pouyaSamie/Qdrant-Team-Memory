@@ -377,7 +377,7 @@ export function memoryDelivered(ev) {
 }
 
 function crossPlatformReuse(all, scoped) {
-  const order = ['codex','antigravity','opencode','zcode','pidesktop','dsh'];
+  const order = ['codex','antigravity','opencode','zcode','pidesktop','t3code','dsh'];
   const supported = new Set(order);
   const platformsByMemory = Object.create(null);
   for (const e of all) {

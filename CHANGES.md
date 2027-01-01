@@ -2,6 +2,10 @@
 
 ## v0.3.1
 
+- **T3 Code harness package (`packages/t3codeqdrant-teamMemory/`):**
+  - Added self-contained `t3codeqdrant-teamMemory` package with MCP stdio server (`bin/mcp-server.mjs`, `bin/mcp-server.sh`, `bin/config-ui.mjs`, `bin/bg-index.mjs`), `explore`/`handoff`/`configure` skills, `rules/AGENTS.md`, `install.sh`, and `uninstall.sh`.
+  - Installer backs up `~/.t3/userdata/settings.json` and registers `mcpServers["t3codeqdrant-teammemory"]` using T3 Code's native stdio transport schema (`enabled: true`, `transport: { type: "stdio", command, args: [], env: [] }`), installs skills to `~/.t3/skills/`, and links/enables `agyqdrant-teamMemory` inside any T3 Code Antigravity provider profiles (`~/.t3/userdata/providers/antigravity/*/config/`) when present.
+  - Added `t3code` platform support and amber badge styling across `packages/shared-core/` (`config.js`, `telemetry.js`, `savings-home.js`, `config-ui-html.js`), `scripts/sync-and-pack.mjs`, CI/release workflows, docs, and `tests/suite.test.mjs`.
 - **PI-Desktop native plugin package (`packages/pidesktopqdrant-teamMemory/`):**
   - Added self-contained `pidesktopqdrant-teamMemory` plugin (`manifest.json`, `main.cjs`, `src/extension.js`, `bin/mcp-server.mjs`, `bin/mcp-server.sh`, `bin/config-ui.mjs`, `bin/bg-index.mjs`, `skills/qdrant-team-memory-{explore,handoff,configure}.md`, `rules/AGENTS.md`, `install.sh`, `uninstall.sh`).
   - Exposes all 8 MCP tools declaratively via `contributes.mcpServers` (stdio), contributes skills via `contributes.skills`, and ships a trusted `ExtensionAPI` module (`contributes.agentExtensions`) implementing `before_agent_start` (session brief, memory/code hints, token-efficiency rules, handoff nudges), `tool_call` (Read Guard, Bash File-Dump Guard, visual audit guard), `tool_result` (in-process RTK command compression, search hints, post-edit background indexing), and `session_compact` cache reset.

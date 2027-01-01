@@ -104,6 +104,7 @@ export function renderConfigUiHtml(title = "agyqdrant-teamMemory", options = {})
   .pbadge.opencode { background: rgba(249,115,22,0.22); color: #fdba74; }
   .pbadge.zcode { background: rgba(6,182,212,0.22); color: #67e8f9; }
   .pbadge.pidesktop { background: rgba(236,72,153,0.22); color: #f9a8d4; }
+  .pbadge.t3code { background: rgba(251,191,36,0.22); color: #fde68a; }
   .bar-row { display: grid; grid-template-columns: 140px 1fr 90px; gap: 10px; align-items: center; margin-bottom: 8px; font-size: 12px; }
   .bar-track { height: 8px; background: rgba(255,255,255,0.06); border-radius: 99px; overflow: hidden; }
   .bar-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--accent), var(--purple)); }
@@ -848,6 +849,7 @@ function renderPanel() {
       ['opencode', 'OpenCode'],
       ['zcode', 'ZCode'],
       ['pidesktop', 'PI-Desktop'],
+      ['t3code', 'T3 Code'],
       ['dsh', 'DeepSeek Harness'],
     ];
 
